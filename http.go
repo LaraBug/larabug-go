@@ -316,7 +316,12 @@ func (w *responseWriter) Flush() {
 }
 
 func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(w.ResponseWriter).Hijack()
+	conn, buffer, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil && w.status == 0 {
+		// A hijacked connection, such as a WebSocket, switched protocols.
+		w.status = http.StatusSwitchingProtocols
+	}
+	return conn, buffer, err
 }
 
 func (w *responseWriter) Unwrap() http.ResponseWriter {

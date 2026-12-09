@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -446,19 +447,35 @@ func levelName(level slog.Level) string {
 }
 
 // batchBody is the body of a batch. Logs and jobs carry "additional", as the
-// PHP SDK's envelope adds it to those two.
+// PHP SDK's envelope adds it to those two. The records are JSON already, so
+// they are joined as they are rather than encoded again.
 func batchBody(s stream, records []json.RawMessage, id identity) []byte {
-	body := map[string]any{
-		"type":         s.batchType(),
-		"project":      id.projectKey,
-		s.recordsKey(): records,
-		"count":        len(records),
+	project, _ := json.Marshal(id.projectKey)
+	size := 100 + len(project)
+	for _, record := range records {
+		size += len(record) + 1
 	}
+
+	body := make([]byte, 0, size)
+	body = append(body, `{"type":"`...)
+	body = append(body, s.batchType()...)
+	body = append(body, `","project":`...)
+	body = append(body, project...)
+	body = append(body, `,"`...)
+	body = append(body, s.recordsKey()...)
+	body = append(body, `":[`...)
+	for index, record := range records {
+		if index > 0 {
+			body = append(body, ',')
+		}
+		body = append(body, record...)
+	}
+	body = append(body, `],"count":`...)
+	body = strconv.AppendInt(body, int64(len(records)), 10)
 	if s == streamLogs || s == streamJobs {
-		body["additional"] = []any{}
+		body = append(body, `,"additional":[]`...)
 	}
-	encoded, _ := json.Marshal(body)
-	return encoded
+	return append(body, '}')
 }
 
 func boolNumber(value bool) int {

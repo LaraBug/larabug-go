@@ -12,6 +12,9 @@
 //
 //	go run ./internal/bench
 //
+// Each round runs every mode in turn, and the table has each mode's median,
+// since a laptop's CPU time for the same work varies from run to run.
+//
 // The application serves GET /orders/{id}: eleven queries (an N+1 of ten on
 // an in-memory database driver), one outgoing request, and a JSON answer.
 package main
@@ -29,6 +32,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"runtime/pprof"
 	"sort"
 	"strings"
 	"sync"
@@ -45,7 +49,7 @@ func main() {
 	server := flag.String("server", "", "the server's address")
 	requests := flag.Int("requests", 20_000, "requests per round")
 	concurrency := flag.Int("concurrency", 8, "requests at once")
-	rounds := flag.Int("rounds", 3, "rounds per mode")
+	rounds := flag.Int("rounds", 5, "rounds per mode")
 	flag.Parse()
 
 	switch *role {
@@ -83,7 +87,10 @@ var modeNames = map[string]string{
 // app is the application under measure.
 func app(mode, server string) {
 	db := openDB(mode)
-	client := &http.Client{Transport: http.DefaultTransport}
+	// Enough idle connections for the load, so every mode reuses them and
+	// none measures the cost of opening connections.
+	upstream := &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 100}
+	client := &http.Client{Transport: upstream}
 
 	if mode != "none" {
 		err := larabug.Init(func(config *larabug.Config) {
@@ -99,7 +106,7 @@ func app(mode, server string) {
 		if err != nil {
 			panic(err)
 		}
-		client.Transport = larabug.Transport(nil)
+		client.Transport = larabug.Transport(upstream)
 	}
 
 	mux := http.NewServeMux()
@@ -121,7 +128,18 @@ func app(mode, server string) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": r.PathValue("id"), "customer": customer, "lines": lines})
 	})
+	profiling := false
 	mux.HandleFunc("GET /_usage", func(w http.ResponseWriter, _ *http.Request) {
+		// BENCH_PROFILE=file profiles the application between the two reads.
+		if path := os.Getenv("BENCH_PROFILE"); path != "" {
+			if !profiling {
+				file, _ := os.Create(path + "." + mode)
+				_ = pprof.StartCPUProfile(file)
+				profiling = true
+			} else {
+				pprof.StopCPUProfile()
+			}
+		}
 		larabug.Flush(5 * time.Second)
 		runtime.GC()
 		var usage syscall.Rusage
@@ -187,31 +205,32 @@ func measure(requests, concurrency, rounds int) {
 
 	fmt.Printf("\n%d requests at a concurrency of %d, %d rounds, %s on %s/%s, %d CPUs\n\n",
 		requests, concurrency, rounds, runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Println("| | CPU per request | Added by the SDK | Heap in use after the run |")
-	fmt.Println("| --- | --- | --- | --- |")
-	baseline := mean(results["none"], func(r result) float64 { return r.cpuPerRequest })
+	fmt.Println("| | CPU per request, median | Rounds ranged from | Added by the SDK | Heap in use after the run |")
+	fmt.Println("| --- | --- | --- | --- | --- |")
+	baseline, _, _ := median(results["none"], func(r result) float64 { return r.cpuPerRequest })
 	for _, mode := range modes {
-		cpu := mean(results[mode], func(r result) float64 { return r.cpuPerRequest })
-		heap := mean(results[mode], func(r result) float64 { return float64(r.heapKB) })
+		cpu, low, high := median(results[mode], func(r result) float64 { return r.cpuPerRequest })
+		heap, _, _ := median(results[mode], func(r result) float64 { return float64(r.heapKB) })
 		added := "the baseline"
 		if mode != "none" {
-			added = fmt.Sprintf("%+.1f µs", cpu-baseline)
+			added = fmt.Sprintf("%+.0f µs", cpu-baseline)
 		}
-		fmt.Printf("| %s | %.1f µs | %s | %.1f MB |\n", modeNames[mode], cpu, added, heap/1024)
+		fmt.Printf("| %s | %.0f µs | %.0f to %.0f µs | %s | %.1f MB |\n", modeNames[mode], cpu, low, high, added, heap/1024)
 	}
 }
 
-func mean(results []result, value func(result) float64) float64 {
+// median is the middle of the rounds, and the lowest and highest.
+func median(results []result, value func(result) float64) (float64, float64, float64) {
 	values := make([]float64, len(results))
 	for index, r := range results {
 		values[index] = value(r)
 	}
 	sort.Float64s(values)
-	total := 0.0
-	for _, v := range values {
-		total += v
+	middle := values[len(values)/2]
+	if len(values)%2 == 0 {
+		middle = (values[len(values)/2-1] + values[len(values)/2]) / 2
 	}
-	return total / float64(len(values))
+	return middle, values[0], values[len(values)-1]
 }
 
 // spawn starts this binary in another role and reads the address it prints.
@@ -236,8 +255,10 @@ func spawn(self string, args ...string) (string, func()) {
 	}
 }
 
+var loadClient = &http.Client{Transport: &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 100}}
+
 func readUsage(address string) usage {
-	response, err := http.Get("http://" + address + "/_usage")
+	response, err := loadClient.Get("http://" + address + "/_usage")
 	if err != nil {
 		panic(err)
 	}
@@ -248,7 +269,7 @@ func readUsage(address string) usage {
 }
 
 func load(address string, requests, concurrency int) {
-	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: concurrency}}
+	client := loadClient
 	var next atomic.Int64
 	var wait sync.WaitGroup
 	for range concurrency {

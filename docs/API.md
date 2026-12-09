@@ -205,15 +205,44 @@ var ErrDSNEmpty, ErrDSNInvalid, ErrDSNScheme, ErrDSNHost, ErrDSNLoginKey, ErrDSN
 
 Each is a module of its own, so the core needs nothing but the standard library.
 
-| Module | For |
-| --- | --- |
-| `github.com/LaraBug/larabug-go/chi` | chi's route patterns |
-| `github.com/LaraBug/larabug-go/gin` | gin |
-| `github.com/LaraBug/larabug-go/echo` | echo v4 |
-| `github.com/LaraBug/larabug-go/asynq` | asynq jobs, and their parent request |
-| `github.com/LaraBug/larabug-go/river` | river jobs, and their parent request |
-| `github.com/LaraBug/larabug-go/cron` | robfig/cron scheduled tasks |
-| `github.com/LaraBug/larabug-go/cobra` | cobra commands |
-| `github.com/LaraBug/larabug-go/cmd/larabug` | the `larabug test` and `larabug scan` command |
+```go
+// github.com/LaraBug/larabug-go/chi
+func Middleware(next http.Handler) http.Handler
 
-Until a section is marked done in the pull request, its signatures are the plan and may still gain a field. They will not lose one.
+// github.com/LaraBug/larabug-go/gin
+func Middleware() gin.HandlerFunc
+
+// github.com/LaraBug/larabug-go/echo (echo v5)
+func Middleware() echo.MiddlewareFunc
+
+// github.com/LaraBug/larabug-go/asynq
+const ParentHeader = "larabug_parent_trace_id"
+func Middleware() asynq.MiddlewareFunc
+func NewTask(ctx context.Context, typename string, payload []byte, opts ...asynq.Option) *asynq.Task
+func NewTaskWithHeaders(ctx context.Context, typename string, payload []byte, headers map[string]string, opts ...asynq.Option) *asynq.Task
+
+// github.com/LaraBug/larabug-go/river (Go 1.26, as river needs)
+const MetadataKey = "larabug_parent_trace_id"
+type Middleware struct{ river.MiddlewareDefaults }
+func New() *Middleware
+func (*Middleware) InsertMany(ctx context.Context, params []*rivertype.JobInsertParams, doInner func(context.Context) ([]*rivertype.JobInsertResult, error)) ([]*rivertype.JobInsertResult, error)
+func (*Middleware) Work(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error
+
+// github.com/LaraBug/larabug-go/cron (robfig/cron v3)
+type Option func(*options)
+func WithoutOverlapping() Option
+func Add(c *cron.Cron, spec, name string, run func(ctx context.Context) error, opts ...Option) (cron.EntryID, error)
+func Job(spec, name string, run func(ctx context.Context) error, opts ...Option) cron.Job
+
+// github.com/LaraBug/larabug-go/cobra
+func Wrap(root *cobra.Command)
+```
+
+The command, in the core module:
+
+```bash
+go run github.com/LaraBug/larabug-go/cmd/larabug@latest test
+go run github.com/LaraBug/larabug-go/cmd/larabug@latest scan ./bin/server
+```
+
+Everything on this page is built and tested. A name here may gain a field or an option; it will not lose one.
