@@ -1,0 +1,50 @@
+name: tests
+
+# Runs on the Forgejo mirror at git.intil.li, not on GitHub. The mirror syncs
+# on every GitHub push and only ever sees pushes, so there is no pull_request
+# trigger: every branch is tested on push, and the result is reported back to
+# the commit on GitHub as a status.
+on:
+  push:
+
+jobs:
+  go:
+    name: Go
+    # Forgejo runners are Linux only. ubuntu-latest is the runner's own image,
+    # not GitHub's.
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: https://github.com/actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race ./...
+
+  minimum:
+    name: Minimum Go version
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The oldest Go the module says it supports, read from go.mod.
+      - name: Install Go
+        uses: https://github.com/actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...

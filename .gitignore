@@ -1,0 +1,15 @@
+# Binaries and test output
+*.test
+*.out
+/bin/
+/dist/
+
+# Local settings
+.env
+.env.*
+!.env.example
+
+# Editors
+.idea/
+.vscode/
+.DS_Store
