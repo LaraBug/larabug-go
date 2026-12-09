@@ -3,7 +3,7 @@ module github.com/LaraBug/larabug-go/river
 go 1.26.0
 
 require (
-	github.com/LaraBug/larabug-go v0.0.0-00010101000000-000000000000
+	github.com/LaraBug/larabug-go v0.1.0
 	github.com/riverqueue/river v0.51.2
 	github.com/riverqueue/river/riverdriver/riversqlite v0.51.2
 	github.com/riverqueue/river/rivertype v0.51.2
