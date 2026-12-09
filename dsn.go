@@ -1,7 +1,3 @@
-// Package larabug reports errors from Go applications to LaraBug.
-//
-// This is the starting point of the SDK. So far it holds the DSN, the one
-// value an application is configured with.
 package larabug
 
 import (
