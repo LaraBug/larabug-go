@@ -125,6 +125,7 @@ type Job struct {
 	Timeout       time.Duration
 	ParentTraceID string
 	Retries       func(err error) bool
+	Report        func(err error) bool
 }
 func RunJob(ctx context.Context, job Job, run func(ctx context.Context) error) error
 

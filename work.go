@@ -52,6 +52,10 @@ type Job struct {
 	// Retries says whether the job runs again after this error. Without it,
 	// a job runs again while Attempt is below MaxTries.
 	Retries func(err error) bool
+	// Report says whether an error the attempt returned is reported. Without
+	// it, every error is. A queue's way of putting a job off for later, such
+	// as river's snooze, is not a failure to report.
+	Report func(err error) bool
 }
 
 // RunJob runs one attempt of a job and records it: completed when run
@@ -106,7 +110,9 @@ func RunJob(ctx context.Context, job Job, run func(ctx context.Context) error) (
 
 	status := JobCompleted
 	if err != nil {
-		c.capture(ctx, err, nil, callers(1))
+		if job.Report == nil || job.Report(err) {
+			c.capture(ctx, err, nil, callers(1))
+		}
 		status = JobFailed
 		if retries(err) {
 			status = JobReleased
@@ -194,6 +200,9 @@ func RunCommand(ctx context.Context, command Command, run func(ctx context.Conte
 				c.capture(ctx, nil, value, callers(1))
 			}
 			c.finishCommand(w, command, 1)
+			// A command that panics usually ends the program, so the report
+			// gets a moment to go out first.
+			Flush(2 * time.Second)
 			panic(value)
 		}
 	}()
