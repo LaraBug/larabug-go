@@ -26,11 +26,20 @@ jobs:
       - name: Check formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
 
-      - name: Vet
-        run: go vet ./...
+      # The core and every adapter: each adapter is a module of its own, so
+      # the core needs nothing but the standard library. Each is vetted and
+      # tested with the race detector, against the core in this checkout.
+      - name: Vet and test every module
+        run: |
+          for module in $(find . -name go.mod -not -path './internal/*' -exec dirname {} \; | sort); do
+            echo "::group::$module"
+            (cd "$module" && go vet ./... && go test -race ./...) || exit 1
+            echo "::endgroup::"
+          done
 
-      - name: Test
-        run: go test -race ./...
+      # The core must stay free of dependencies.
+      - name: Check the core has no dependencies
+        run: test -z "$(go list -m all | tail -n +2)" || (go list -m all && exit 1)
 
   minimum:
     name: Minimum Go version
@@ -40,11 +49,28 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # The oldest Go the module says it supports, read from go.mod.
+      # The oldest Go the core says it supports, read from go.mod.
       - name: Install Go
         uses: https://github.com/actions/setup-go@v5
         with:
           go-version-file: go.mod
 
-      - name: Test
-        run: go test ./...
+      # GOTOOLCHAIN=local keeps Go from fetching a newer toolchain, so this is
+      # the minimum for real. An adapter whose library needs a newer Go says
+      # so in its own go.mod, and is left to the job above.
+      - name: Test every module that supports it
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          version() { go mod edit -json | sed -n 's/.*"Go": "\(.*\)".*/\1/p' | sed 's/\.0$//'; }
+          minimum=$(version)
+          for module in $(find . -name go.mod -not -path './internal/*' -exec dirname {} \; | sort); do
+            wanted=$(cd "$module" && version)
+            if [ "$(printf '%s\n%s\n' "$minimum" "$wanted" | sort -V | tail -1)" != "$minimum" ]; then
+              echo "$module needs Go $wanted, above $minimum; tested on stable only"
+              continue
+            fi
+            echo "::group::$module"
+            (cd "$module" && go test ./...) || exit 1
+            echo "::endgroup::"
+          done
