@@ -443,3 +443,9 @@ func readLines(path string) []string {
 	}
 	return lines
 }
+
+// jsonText is a value as JSON.
+func jsonText(value any) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded)
+}

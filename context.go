@@ -134,6 +134,9 @@ type work struct {
 	mu     sync.Mutex
 	user   User
 	origin origin
+	// request is the request a request's work serves, whose Pattern Go's
+	// ServeMux sets before the handler runs.
+	request *http.Request
 	// What happened inside it.
 	queries       []queryRecord
 	queryCount    int
@@ -185,6 +188,12 @@ func (w *work) snapshotOrigin() origin {
 	defer w.mu.Unlock()
 	o := w.origin
 	o.kind = w.kind
+	if o.route == "" && w.request != nil && w.request.Pattern != "" {
+		o.route = routePattern(w.request.Pattern)
+	}
+	if o.headers != nil {
+		o.headers = o.headers.Clone()
+	}
 	return o
 }
 

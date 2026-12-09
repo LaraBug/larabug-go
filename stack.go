@@ -115,7 +115,7 @@ func stackFrames(pcs []uintptr) []frame {
 
 	// The SDK's own frames at the top say nothing about the error.
 	start := 0
-	for start < len(frames) && isSDKFrame(frames[start].Function) {
+	for start < len(frames) && isSDKFrame(frames[start]) {
 		start++
 	}
 	if start < len(frames) {
@@ -131,11 +131,10 @@ func stackFrames(pcs []uintptr) []frame {
 
 const sdkPackage = "github.com/LaraBug/larabug-go"
 
-// isSDKFrame reports whether a function is the core SDK's own, which never
-// leads a report. Its adapters and tests are not counted.
-func isSDKFrame(function string) bool {
-	rest, ok := strings.CutPrefix(function, sdkPackage+".")
-	return ok && !strings.HasPrefix(rest, "Test")
+// isSDKFrame reports whether a frame is the core SDK's own, which never leads
+// a report. Its adapters and its tests are not counted.
+func isSDKFrame(f frame) bool {
+	return strings.HasPrefix(f.Function, sdkPackage+".") && !strings.HasSuffix(f.Path, "_test.go")
 }
 
 func newFrame(mods modules, function, path string, line int) frame {
