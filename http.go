@@ -18,10 +18,17 @@ import (
 // Middleware records each request on any net/http router: its method, route,
 // status and duration, the queries and outgoing requests made with its
 // context, and its user. Errors reported with the request's context say they
-// came from it, and a panic in the handler is reported before it is passed
-// on. Outermost, so it sees every request:
+// came from it. Outermost, so it sees every request:
 //
 //	handler := larabug.Middleware(mux)
+//
+// A panic in the handler is reported with the stack of where it happened,
+// and the request answered with 500 Internal Server Error, as net/http would
+// otherwise close the connection without an answer. When the handler had
+// already started its answer, the connection is closed instead. An
+// application with a recoverer of its own sets Config.RepanicInMiddleware,
+// and the panic is passed on to it once it is reported. http.ErrAbortHandler
+// is always passed on and never reported.
 //
 // The route is the pattern Go's ServeMux matched (Request.Pattern), or what
 // SetRoute was given. A request is sampled at LB_REQUEST_SAMPLE_RATE, and a
@@ -36,11 +43,23 @@ func Middleware(next http.Handler) http.Handler {
 
 		writer := &responseWriter{ResponseWriter: w}
 		defer func() {
-			if value := recover(); value != nil {
-				recording.Panicked(value)
-				recording.Finish(http.StatusInternalServerError, writer.size)
+			value := recover()
+			if value == nil {
+				return
+			}
+			recording.Panicked(value)
+			recording.Finish(http.StatusInternalServerError, writer.size)
+
+			if value == http.ErrAbortHandler || recording.client.config.RepanicInMiddleware {
 				panic(value)
 			}
+			if writer.status != 0 {
+				// Too late to answer 500: the answer has begun. Closing the
+				// connection tells the client it is broken, and net/http
+				// logs nothing for this value.
+				panic(http.ErrAbortHandler)
+			}
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		}()
 
 		next.ServeHTTP(writer, r)
@@ -180,6 +199,11 @@ func (rec *RequestRecording) Finish(status int, responseSize int64) {
 		queryCount:    w.queryCount,
 		outgoing:      w.outgoing,
 		outgoingCount: w.outgoingCount,
+		cache:         w.cache,
+		cacheHits:     w.cacheHits,
+		cacheMisses:   w.cacheMisses,
+		mail:          w.mail,
+		mailSent:      w.mailSent,
 		exceptions:    w.exceptions,
 		logs:          w.logs,
 		jobsQueued:    w.jobsQueued,
@@ -371,8 +395,9 @@ func (t *transport) RoundTrip(request *http.Request) (*http.Response, error) {
 
 	if c.telemetry != nil && c.telemetry.config.Requests {
 		record := outgoingRecord{
-			method:   request.Method,
-			host:     request.URL.Host,
+			method: request.Method,
+			// The host alone, as the other SDKs send it.
+			host:     request.URL.Hostname(),
 			url:      request.URL.String(),
 			started:  started,
 			duration: time.Since(started),

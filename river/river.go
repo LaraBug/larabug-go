@@ -61,7 +61,7 @@ func (*Middleware) InsertMany(ctx context.Context, manyParams []*rivertype.JobIn
 // reported, linked to the attempt, except a snooze. A panic is reported and passed on to
 // river, which recovers it.
 func (*Middleware) Work(ctx context.Context, job *rivertype.JobRow, doInner func(ctx context.Context) error) error {
-	return larabug.RunJob(ctx, larabug.Job{
+	err := larabug.RunJob(ctx, larabug.Job{
 		Name:          job.Kind,
 		ID:            strconv.FormatInt(job.ID, 10),
 		Connection:    "postgres",
@@ -78,14 +78,23 @@ func (*Middleware) Work(ctx context.Context, job *rivertype.JobRow, doInner func
 			return !errors.As(err, &snooze)
 		},
 	}, doInner)
+
+	// A job that released itself with larabug.Release is snoozed for the
+	// delay it asked for, which does not use an attempt up.
+	var released *larabug.ReleaseError
+	if errors.As(err, &released) {
+		return river.JobSnooze(max(released.Delay, 0))
+	}
+	return err
 }
 
 // willRunAgain is what river's executor does with an attempt's error.
 func willRunAgain(job *rivertype.JobRow, err error) bool {
 	var snooze *rivertype.JobSnoozeError
 	var cancel *rivertype.JobCancelError
+	var released *larabug.ReleaseError
 	switch {
-	case errors.As(err, &snooze):
+	case errors.As(err, &snooze), errors.As(err, &released):
 		return true
 	case errors.As(err, &cancel):
 		return false

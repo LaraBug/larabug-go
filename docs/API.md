@@ -2,6 +2,19 @@
 
 The package is `github.com/LaraBug/larabug-go`, imported as `larabug`. This page lists everything it exports, so an application (and the suite that tests the SDK) can be written against it before the documentation is finished. Once a name is here it stays, with the same meaning. The adapters are separate modules in this repository, listed at the end.
 
+## Changed
+
+What changed since the API was first listed, newest first. Nothing was removed or renamed; the signatures above it still compile.
+
+1. **Errors are placed where they were made.** `Report`, and the errors `RunJob`, `RunCommand` and `RunTask` report, take the stack an error carries when one in its chain has one: the innermost of `larabug.Errorf`, `larabug.WithStack`, a `Callers() []uintptr` method (go-errors) or a `StackTrace()` of program counters (pkg/errors, cockroachdb/errors). Only when none has one is the stack where `Report` was called used. This changes the file and line of such reports, and so how they group.
+2. **New: `Errorf(format, args...) error` and `WithStack(err) error`**, which note where they were called. `*larabug.withStack` is looked past for the class, as `fmt.Errorf`'s wrapper is.
+3. **New: `Config.Ignore []ErrorMatcher`**, with `ErrorIs(target)`, `ErrorAs[T]()` or any `func(error) bool`. A matching error, or a panic whose value is one, is never reported. A job whose error is ignored is still recorded with its status.
+4. **New: `Release(delay) error` and `ReleaseError`.** A job that returns it is recorded as `released` (or `failed` on its last attempt) and nothing is reported. The river adapter snoozes the job for the delay.
+5. **New: `RecordCache(ctx, CacheCall)` and `RecordMail(ctx, Mail)`**, with `CacheOperation` (`CacheHit`, `CacheMiss`, `CacheWrite`, `CacheForget`). Cache calls are kept in requests; mail in requests, jobs and commands. `TelemetryConfig` gains `RequestMaxCacheEvents` (`LB_REQUEST_MAX_CACHE_EVENTS`, 100) and `RequestMaxMail` (`LB_REQUEST_MAX_MAIL`, 50). New adapter: `github.com/LaraBug/larabug-go/redis` for go-redis.
+6. **`Middleware` answers 500 after a panic** instead of passing it on, so net/http no longer closes the connection without an answer. A panic after the answer has begun closes the connection (`http.ErrAbortHandler`). `Config.RepanicInMiddleware` passes the panic on, for an application with its own recoverer. The chi adapter follows the same rule.
+7. **An outgoing request's `host` is the host alone**, without its port.
+8. **A module replaced by a directory** is sent by its own module path with `(devel)`, never by the directory.
+
 ## Starting and stopping
 
 ```go
@@ -27,6 +40,8 @@ type Config struct {
 	Timeout                 time.Duration
 	CVEScan                 CVEScan
 	TracePropagationTargets []string
+	Ignore                  []ErrorMatcher
+	RepanicInMiddleware     bool
 	Fingerprint             func(err error) string
 	HTTPClient              *http.Client
 	Telemetry               TelemetryConfig
@@ -39,6 +54,8 @@ type TelemetryConfig struct {
 	RequestExceptionSampleRate float64
 	RequestMaxQueries          int
 	RequestMaxOutgoing         int
+	RequestMaxCacheEvents      int
+	RequestMaxMail             int
 	RequestBatchSize           int
 	Jobs                       bool
 	JobSampleRate              float64
@@ -71,9 +88,15 @@ func RecoverContext(ctx context.Context)
 func Repanic()
 func RepanicContext(ctx context.Context)
 func WithFingerprint(err error, fingerprint string) error
+func Errorf(format string, args ...any) error
+func WithStack(err error) error
+
+type ErrorMatcher func(err error) bool
+func ErrorIs(target error) ErrorMatcher
+func ErrorAs[T error]() ErrorMatcher
 ```
 
-`Report` queues an error with its wrapped causes and the stack of its caller. `Recover` and `RecoverContext` are deferred; they report a panic and stop it. `Repanic` and `RepanicContext` report it, wait up to two seconds for the report, and panic again with the same value.
+`Report` queues an error with its wrapped causes and the stack of where it was made, when the error carries one (see below), else of its caller. `Errorf` is `fmt.Errorf` that notes where it was called; `WithStack` adds that to an error that carries no stack. `ErrorIs`, `ErrorAs` and any `func(error) bool` go in `Config.Ignore`. `Recover` and `RecoverContext` are deferred; they report a panic and stop it. `Repanic` and `RepanicContext` report it, wait up to two seconds for the report, and panic again with the same value.
 
 An error can also carry these methods, anywhere down its chain:
 
@@ -81,6 +104,8 @@ An error can also carry these methods, anywhere down its chain:
 LaraBugFingerprint() string // its fingerprint
 LaraBugCode() string        // its code
 SQLState() string           // its code, as pgx and lib/pq errors have it
+Callers() []uintptr         // where it was made, as go-errors has it
+StackTrace() T              // where it was made, as pkg/errors has it (T a slice of uintptr)
 ```
 
 ## Context
@@ -136,6 +161,29 @@ type Command struct {
 func RunCommand(ctx context.Context, command Command, run func(ctx context.Context) error) error
 
 func JobQueued(ctx context.Context) string
+func Release(delay time.Duration) error
+type ReleaseError struct{ Delay time.Duration }
+
+type CacheOperation string // CacheHit, CacheMiss, CacheWrite, CacheForget
+type CacheCall struct {
+	Operation CacheOperation
+	Key       string
+	Store     string
+	TTL       time.Duration
+	Started   time.Time
+}
+func RecordCache(ctx context.Context, call CacheCall)
+
+type Mail struct {
+	Mailable     string
+	Subject      string
+	To, Cc, Bcc  []string
+	Queued       bool
+	Failed       bool
+	Duration     time.Duration
+	Started      time.Time
+}
+func RecordMail(ctx context.Context, mail Mail)
 
 type Task struct {
 	Name               string
@@ -149,7 +197,7 @@ type JobStatus string  // JobCompleted, JobReleased, JobFailed
 type TaskStatus string // TaskRan, TaskFailed, TaskSkipped
 ```
 
-`Middleware` records requests on any `net/http` router, and takes the route from `Request.Pattern` (Go 1.22's mux) or from `SetRoute`. `StartRequest` is the same recording for a router that is not `net/http`, which the adapters use. `Transport` records outgoing requests. `Open`, `OpenDB`, `WrapConnector` and `WrapDriver` record queries. `NewLogHandler` sends log lines and passes them on to `next`. `JobQueued` counts a job queued from a request and returns the id to give the job as its `ParentTraceID`. `RunJob`, `RunCommand` and `RunTask` run a function as a job attempt, a command or a scheduled task run, and record how it ended.
+`Middleware` records requests on any `net/http` router, and takes the route from `Request.Pattern` (Go 1.22's mux) or from `SetRoute`. `StartRequest` is the same recording for a router that is not `net/http`, which the adapters use. `Transport` records outgoing requests. `Open`, `OpenDB`, `WrapConnector` and `WrapDriver` record queries. `NewLogHandler` sends log lines and passes them on to `next`. `Middleware` answers 500 after reporting a panic, unless `Config.RepanicInMiddleware` is set. `Release` is returned by a job that puts itself back on purpose. `RecordCache` and `RecordMail` record a cache call or a mail in the request (or, for mail, the job or command) of the context. `JobQueued` counts a job queued from a request and returns the id to give the job as its `ParentTraceID`. `RunJob`, `RunCommand` and `RunTask` run a function as a job attempt, a command or a scheduled task run, and record how it ended.
 
 ## Dependencies
 
@@ -236,6 +284,11 @@ func Job(spec, name string, run func(ctx context.Context) error, opts ...Option)
 
 // github.com/LaraBug/larabug-go/cobra
 func Wrap(root *cobra.Command)
+
+// github.com/LaraBug/larabug-go/redis (go-redis v9)
+type Option func(*hook)
+func WithStore(name string) Option
+func NewHook(options ...Option) redis.Hook
 ```
 
 The command, in the core module:

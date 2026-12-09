@@ -258,20 +258,17 @@ func TestNeverSendsHealthChecks(t *testing.T) {
 	}
 }
 
-func TestReportsAPanicInAHandlerAndPassesItOn(t *testing.T) {
+func TestReportsAPanicInAHandlerAndAnswers500(t *testing.T) {
 	fake := newFakeLaraBug(t)
 	startSDK(t, testConfig(fake))
 
-	func() {
-		defer func() {
-			if value := recover(); value != "the handler panicked" {
-				t.Errorf("the panic was not passed on: %v", value)
-			}
-		}()
-		shop(t, nil, "").ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
-	}()
+	recorder := httptest.NewRecorder()
+	shop(t, nil, "").ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/panic", nil))
 	Flush(5 * time.Second)
 
+	if recorder.Code != http.StatusInternalServerError || !strings.Contains(recorder.Body.String(), "Internal Server Error") {
+		t.Errorf("answer: %d %q", recorder.Code, recorder.Body.String())
+	}
 	report := exception(fake.reports()[0])
 	if report["class"] != "panic" || report["exception"] != "the handler panicked" {
 		t.Errorf("report: %v %v", report["class"], report["exception"])
@@ -283,6 +280,57 @@ func TestReportsAPanicInAHandlerAndPassesItOn(t *testing.T) {
 	request := fake.records("requests_batch", "requests")[0]
 	if request["status_code"] != float64(500) || request["route_path"] != "/panic" || request["trace_id"] != report["trace_id"] {
 		t.Errorf("request: %v %v %v", request["status_code"], request["route_path"], request["trace_id"])
+	}
+}
+
+func TestPassesAPanicOnWhenTheApplicationRecoversItself(t *testing.T) {
+	fake := newFakeLaraBug(t)
+	config := testConfig(fake)
+	config.RepanicInMiddleware = true
+	startSDK(t, config)
+
+	func() {
+		defer func() {
+			if value := recover(); value != "the handler panicked" {
+				t.Errorf("the panic was not passed on: %v", value)
+			}
+		}()
+		shop(t, nil, "").ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
+	}()
+	Flush(5 * time.Second)
+
+	if len(fake.reports()) != 1 {
+		t.Errorf("reports: %d", len(fake.reports()))
+	}
+}
+
+func TestClosesAnAnswerAlreadyStartedWhenTheHandlerPanics(t *testing.T) {
+	fake := newFakeLaraBug(t)
+	startSDK(t, testConfig(fake))
+
+	handler := Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "half an answer")
+		panic("in the middle")
+	}))
+	func() {
+		defer func() {
+			if value := recover(); value != http.ErrAbortHandler {
+				t.Errorf("expected http.ErrAbortHandler, got %v", value)
+			}
+		}()
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}()
+
+	// http.ErrAbortHandler of the handler's own is passed on, not reported.
+	func() {
+		defer func() { _ = recover() }()
+		Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })).
+			ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}()
+	Flush(5 * time.Second)
+
+	if reports := fake.reports(); len(reports) != 1 || exception(reports[0])["exception"] != "in the middle" {
+		t.Errorf("reports: %v", len(reports))
 	}
 }
 

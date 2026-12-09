@@ -26,13 +26,15 @@ A report also quotes the source around each frame when the source is on the mach
 1. Header values, route parameters and log attributes are masked by the same names, at any depth of a `slog` group, and every text value by the same three patterns, log messages and command arguments included.
 2. A request's query string goes as the names of its parameters, never their values.
 3. A query goes with its placeholders. Its arguments are never read, and a value written into the statement itself, a quoted string or a number, is replaced with `?` before it is sent: `where email = 'ada@example.com'` goes as `where email = ?`.
-4. An outgoing request's address keeps the names of its query parameters but not their values, loses any credentials, and has the ids, hashes, UUIDs, email addresses and dates in its path replaced: `/users/{int}`.
-5. Headers, the user agent and the address are only sent for a request that was sampled.
+4. An outgoing request's address keeps the names of its query parameters but not their values, loses any credentials, and has the ids, hashes, UUIDs, email addresses and dates in its path replaced: `/users/{int}`. A cache key is templated the same way: `user:{int}:profile`.
+5. A mail goes with how many recipients it had and their domains, never their addresses, and its subject masked by the same patterns as a log message.
+6. Headers, the user agent and the address are only sent for a request that was sampled.
 
 ## What never leaves your application
 
 * **Query arguments**, and the values written into a statement.
 * **Request and response bodies**, which the client never reads.
+* **Mail addresses and bodies**, and cached values.
 * **Your source code**, beyond the lines quoted around a frame when the source is on the machine.
 * **From your binary's build information**, everything but each module's path and version and the Go version: see [Dependencies](dependencies.md#what-leaves-your-application).
 
@@ -43,5 +45,6 @@ A few things are sent as they are, so keep secrets out of them:
 * The value given to `larabug.WithUser`.
 * Job, command and task names, routes, and the names of log attributes.
 * The handler's name on a request, which gin gives.
+* A mail's mailable, and its subject beyond the patterns below.
 
 And the patterns have edges. `Bearer` is matched as written, so `bearer abc` is not masked. Only `key=value` is, not `key: value`. A URL with a user and no password (`https://token@host`) keeps it. A route parameter is masked only when the path has as many segments as the route. A statement is cleaned by reading it, not by parsing SQL: a value in a dialect's own quoting, such as PostgreSQL's dollar quoting (`$$...$$`), is not recognised.

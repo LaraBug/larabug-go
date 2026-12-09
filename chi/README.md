@@ -26,6 +26,6 @@ func main() {
 }
 ```
 
-Add it with `Use`, so it runs inside the router: chi only knows the route there. A route such as `/orders/{id:[0-9]+}` is recorded as `/orders/{id}`, and a mounted router's route is recorded whole. A panic is reported and passed on, so chi's `Recoverer`, added before it, still answers with a 500.
+Add it with `Use`, so it runs inside the router: chi only knows the route there. A route such as `/orders/{id:[0-9]+}` is recorded as `/orders/{id}`, and a mounted router's route is recorded whole. A panic is reported, and the request answered with a 500. With `Config.RepanicInMiddleware` set, the panic is passed on instead, to chi's `Recoverer` added before it.
 
 Everything else (configuration, errors, telemetry) is in the [SDK's README](../README.md).

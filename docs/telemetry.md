@@ -4,7 +4,7 @@ Published at https://www.larabug.com/docs/go/telemetry.
 
 The client sends what your application does, the way the Laravel client does for a Laravel application:
 
-* Each request, with its queries and outgoing requests.
+* Each request, with its queries, outgoing requests, cache calls and mail.
 * Each queue job attempt, and how it ended.
 * Each command.
 * Each scheduled task run, failure and skip, with its cron expression.
@@ -26,7 +26,7 @@ Go has no framework that tells a library what a request, a query or a job is, so
 
 | Variable | What it turns off |
 | --- | --- |
-| `LB_TRACK_REQUESTS` | Requests, and the queries and outgoing requests inside them. |
+| `LB_TRACK_REQUESTS` | Requests, and the queries, outgoing requests and cache calls inside them. |
 | `LB_TRACK_JOBS` | Queue job attempts. |
 | `LB_TRACK_COMMANDS` | Commands. |
 | `LB_TRACK_SCHEDULED_TASKS` | Scheduled task runs and skips. |
@@ -56,6 +56,8 @@ The route is the pattern Go's `ServeMux` matched, without its method (`/orders/{
 Each adapter writes the router's parameters as LaraBug stores them: chi's `{id:[0-9]+}`, gin's and echo's `:id` and `*path`, and Go's `{path...}` are all `{id}` and `{path}`. With gin, the request also carries the handler's name. With gin and echo, an error a handler adds or returns that ends in a `5xx` is reported. Any other router works with `larabug.Middleware` and `larabug.SetRoute(r.Context(), pattern)`, or with `larabug.StartRequest`, which the adapters are built on. Echo v4 is in maintenance and has no adapter: `echo.WrapMiddleware(larabug.Middleware)` records its requests without their route.
 
 Requests to `/up`, `/livez`, `/readyz`, `/metrics` and any path that starts with `/health` are never sent.
+
+A panic in a handler is reported and the request answered with a 500; [Panics](installation.md#panics) has how to pass it on to a recoverer of your own instead.
 
 ## Queries
 
@@ -94,6 +96,33 @@ logger.InfoContext(ctx, "order shipped", "order", order.ID)
 
 A line logged with a request's, job's or command's context carries its trace id, and LaraBug shows it with that work. Its attributes go along as the line's context, groups as nested objects, with secrets masked. Its channel is the Go package it was logged from, `github.com/acme/shop/orders`. A line logged with `log` rather than `log/slog` is not sent, unless `slog.SetDefault` routes it through the handler, which it does for the standard `log` package.
 
+## Cache and mail
+
+Go has no standard cache or mail library for the client to hook into, so your application, or an adapter, records them. A cache call goes into the request its context belongs to; a mail into the request, the job or the command:
+
+```go
+larabug.RecordCache(ctx, larabug.CacheCall{Operation: larabug.CacheHit, Key: "user:8213:profile", Store: "redis"})
+
+larabug.RecordMail(ctx, larabug.Mail{
+	Mailable: "OrderShipped",
+	Subject:  "Your order has shipped",
+	To:       []string{customer.Email},
+	Duration: time.Since(started),
+	Failed:   err != nil,
+})
+```
+
+The operations are the Laravel client's: `CacheHit`, `CacheMiss`, `CacheWrite` (with the lifetime in `TTL`) and `CacheForget`. A cache key goes to LaraBug as a template, with its ids, hashes, UUIDs, email addresses and dates replaced: `user:8213:profile` is `user:{int}:profile`. A mail goes with its mailable, its subject (masked as a log message is), how many recipients it had in to, cc and bcc, and their domains, never their addresses.
+
+A request counts its hits, misses and mail, and keeps the cache calls themselves, up to 100 (`LB_REQUEST_MAX_CACHE_EVENTS`), when it is sampled. Up to 50 mails (`LB_REQUEST_MAX_MAIL`) are kept per request, job or command.
+
+For [go-redis](https://github.com/redis/go-redis), the adapter records the commands a cache uses (reads as hits and misses, writes, deletes) for you:
+
+```go
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+rdb.AddHook(larabugredis.NewHook()) // github.com/LaraBug/larabug-go/redis
+```
+
 ## Jobs
 
 `larabug.RunJob` runs one attempt of a job and records it, `completed`, `released` (it will run again) or `failed`:
@@ -111,12 +140,22 @@ err := larabug.RunJob(ctx, larabug.Job{
 })
 ```
 
-An error the attempt returns is reported, linked to the attempt. Where the job is queued, `larabug.JobQueued(ctx)` gives the id to put in the job as its `ParentTraceID`, and counts the job on the request that queued it. The adapters do both ends for you:
+An error the attempt returns is reported, linked to the attempt. A job that puts itself back on purpose returns `larabug.Release(delay)`: the attempt is recorded as `released` (or `failed` on its last attempt) and nothing is reported.
+
+```go
+if !stock.Available(ctx, item) {
+	return larabug.Release(time.Minute)
+}
+```
+
+Where the job is queued, `larabug.JobQueued(ctx)` gives the id to put in the job as its `ParentTraceID`, and counts the job on the request that queued it. The adapters do both ends for you:
 
 | Queue | Module | What it does |
 | --- | --- | --- |
 | [asynq](https://github.com/hibiken/asynq) | `github.com/LaraBug/larabug-go/asynq` | `mux.Use(larabugasynq.Middleware())` records each task; `larabugasynq.NewTask(ctx, ...)` carries the parent in the task's headers. |
-| [river](https://github.com/riverqueue/river) | `github.com/LaraBug/larabug-go/river` | `larabugriver.New()` in `river.Config.Middleware` records each job and carries the parent in its metadata. A snooze is `released` and not an issue. Needs Go 1.26, as river does. |
+| [river](https://github.com/riverqueue/river) | `github.com/LaraBug/larabug-go/river` | `larabugriver.New()` in `river.Config.Middleware` records each job and carries the parent in its metadata. A snooze is `released` and not an issue, and `larabug.Release(delay)` snoozes the job for the delay. Needs Go 1.26, as river does. |
+
+asynq has no way to put a task back without using an attempt up, so there a released task is retried as asynq retries any error.
 
 A completed first attempt is sampled at `LB_SAMPLE_RATE`; a retry, a release and a failure are always sent.
 
@@ -172,7 +211,7 @@ If your application sends traces to a tool of its own, it keeps doing so; the cl
 What the Laravel client sends and the Go client cannot know, so sends empty:
 
 1. **Requests.** No route name or domain, and no handler name except with gin. No phase timings (bootstrap, middleware, render) and no memory: Go has no per request memory to measure. The request size comes from `Content-Length`; the response size is what the handler wrote.
-2. **Cache and mail.** Go has no standard cache or mail library for a client to hook into, so a request has no cache calls and no mail, and `LB_REQUEST_MAX_CACHE_EVENTS` and `LB_REQUEST_MAX_MAIL` are not read. LaraBug's cache and mail pages stay empty for a Go application.
+2. **Cache and mail.** Go has no standard cache or mail library for a client to hook into, so only what your application records with `RecordCache` and `RecordMail`, or the go-redis adapter records, is sent. LaraBug's cache and mail pages show that and nothing else.
 3. **Jobs.** No payload, tags or memory, and not the time the job was queued, so its `created_at` is when the attempt ended. The maximum tries and the timeout are sent when the queue says them: asynq says both, river only the tries. A job's failure goes to LaraBug as an error report, linked by trace id, rather than inside the job's record.
 4. **Commands.** No memory.
 5. **Queues.** Their depth is not sent, so the queue backlog detector stays quiet for a Go application.
@@ -197,7 +236,12 @@ On LaraBug, every request, job attempt, command, task run and log line counts to
 
 In your application, it was measured on an Apple M1 Max with Go 1.27, twice, with a route that runs eleven queries (an N+1 of ten) and makes one outgoing request. Each figure is the process's CPU time per request, user and system, which includes the client's own goroutines and its posts to LaraBug.
 
-First the client's own work, with `go test -run - -bench Request -count 5` in the client's repository: the database driver, the called service and LaraBug are in memory, so only code is measured. Medians of five runs of 20,000 requests:
+First the client's own work, with this in the client's repository, where the database driver, the called service and LaraBug are in memory, so only code is measured. Medians of five runs of 20,000 requests:
+
+```bash
+go test -run=NONE -bench=Request -count=5
+```
+
 
 | | CPU per request | Added by the SDK | Allocations per request |
 | --- | --- | --- | --- |
@@ -208,7 +252,7 @@ First the client's own work, with `go test -run - -bench Request -count 5` in th
 
 The serving goroutine itself spends 1.6 µs more on a request with telemetry off, 2.6 µs at the default sampling, and 5 µs when every request is sent. The rest of a sent request's cost is on the client's goroutine, which turns the record into JSON and posts the batch.
 
-Then a real server, with `go run ./internal/bench`: the application in a process of its own, serving over the network 20,000 times at a concurrency of 8, with LaraBug and the called service in a second process and the load coming from a third. Medians of five rounds:
+Then a real server, with `go run ./internal/bench` in the client's repository: the application in a process of its own, serving over the network 20,000 times at a concurrency of 8, with LaraBug and the called service in a second process and the load coming from a third. Medians of five rounds:
 
 | | CPU per request | Rounds ranged from | Added | Heap in use after the run |
 | --- | --- | --- | --- | --- |

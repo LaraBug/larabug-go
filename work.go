@@ -109,7 +109,17 @@ func RunJob(ctx context.Context, job Job, run func(ctx context.Context) error) (
 	err = run(ctx)
 
 	status := JobCompleted
-	if err != nil {
+	var released *ReleaseError
+	switch {
+	case err == nil:
+	case errors.As(err, &released):
+		// Put back on purpose: not a failure, and not reported. It runs
+		// again unless the queue has no attempt left for it.
+		status = JobFailed
+		if job.Retries != nil && job.Retries(err) || job.Retries == nil && (job.MaxTries == 0 || max(job.Attempt, 1) < job.MaxTries) {
+			status = JobReleased
+		}
+	default:
 		if job.Report == nil || job.Report(err) {
 			c.capture(ctx, err, nil, callers(1))
 		}
@@ -144,6 +154,10 @@ func (c *client) finishJob(w *work, job Job, status JobStatus) {
 		sampleRate = reportedRate(t.config.JobSampleRate)
 	}
 
+	w.mu.Lock()
+	mail, mailSent := w.mail, w.mailSent
+	w.mu.Unlock()
+
 	t.send(&jobRecord{
 		traceID:       w.traceID,
 		parentTraceID: w.parentTraceID,
@@ -158,6 +172,8 @@ func (c *client) finishJob(w *work, job Job, status JobStatus) {
 		timeout:       int(job.Timeout / time.Second),
 		status:        status,
 		sampleRate:    sampleRate,
+		mail:          mail,
+		mailSent:      mailSent,
 	})
 }
 
@@ -228,6 +244,10 @@ func (c *client) finishCommand(w *work, command Command, exitCode int) {
 	if t == nil || !t.config.Commands || isIgnoredCommand(command.Name) {
 		return
 	}
+	w.mu.Lock()
+	mail, mailSent := w.mail, w.mailSent
+	w.mu.Unlock()
+
 	t.send(&commandRecord{
 		traceID:       w.traceID,
 		parentTraceID: w.parentTraceID,
@@ -236,6 +256,8 @@ func (c *client) finishCommand(w *work, command Command, exitCode int) {
 		name:          command.Name,
 		arguments:     command.Arguments,
 		exitCode:      exitCode,
+		mail:          mail,
+		mailSent:      mailSent,
 	})
 }
 

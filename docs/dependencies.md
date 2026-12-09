@@ -14,7 +14,7 @@ github.com/jackc/pgx/v5 v5.5.0
 golang.org/x/net v0.31.0
 ```
 
-A module replaced in `go.mod` is sent as what replaced it, the fork's path and version, since that is the code in the binary. A module replaced by a directory on disk has no version and is sent as `(devel)`, as is the main module when the binary was built without a version control tag. The Go version the binary was built with goes along, so LaraBug checks the standard library too.
+A module replaced in `go.mod` by another module is sent as what replaced it, the fork's path and version, since that is the code in the binary. A module replaced by a directory on disk is sent by its own path with the version `(devel)`, never by the directory, which would name a place on the machine that built it. The main module is `(devel)` too when the binary was built without a version control tag. The Go version the binary was built with goes along, so LaraBug checks the standard library too.
 
 LaraBug calls this list `go.modules`. It is the modules the binary was linked with, so a module used only by your tests or your tools is not in it.
 

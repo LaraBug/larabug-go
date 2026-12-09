@@ -18,6 +18,8 @@ There is no config file. `Init` reads everything from the process environment, w
 | none | `Host` | the machine's host name | Sent with each report and record. |
 | none | `QueueSize` | `100` | How many error reports may wait to be sent. One more is dropped. |
 | none | `Timeout` | five seconds | How long one post to LaraBug may take. |
+| none | `Ignore` | none | The errors that are never reported: `larabug.ErrorIs(err)`, `larabug.ErrorAs[T]()` or any `func(error) bool`. See [keeping an error out](installation.md#keeping-an-error-out). |
+| none | `RepanicInMiddleware` | `false` | Whether `Middleware` passes a panic on to a recoverer of your own once it is reported, rather than answer 500 itself. See [panics](installation.md#panics). |
 | none | `Fingerprint` | none | A function that gives an error a fingerprint. See [how errors become issues](installation.md#how-errors-become-issues). |
 | none | `HTTPClient` | the client's own | The `http.Client` every post goes through, for a self hosted LaraBug behind a certificate of your own authority. Redirects are never followed. |
 
@@ -35,6 +37,8 @@ Every stream is on by default and has a switch of its own. The names are the Lar
 | `LB_REQUEST_EXCEPTION_SAMPLE_RATE` | `RequestExceptionSampleRate` | `1.0` | The share of the other requests that are sent anyway when they end in a `5xx`. |
 | `LB_REQUEST_MAX_QUERIES` | `RequestMaxQueries` | `100` | How many queries a request keeps. The count goes on past it. |
 | `LB_REQUEST_MAX_OUTGOING` | `RequestMaxOutgoing` | `50` | How many outgoing requests a request keeps. |
+| `LB_REQUEST_MAX_CACHE_EVENTS` | `RequestMaxCacheEvents` | `100` | How many cache calls a request keeps. Its hits and misses are counted past it. |
+| `LB_REQUEST_MAX_MAIL` | `RequestMaxMail` | `50` | How many mails a request, a job or a command keeps. |
 | `LB_REQUEST_BATCH_SIZE` | `RequestBatchSize` | `100` | Requests per batch, from 1 to 500. |
 | `LB_TRACK_JOBS` | `Jobs` | `true` | Queue job attempts. |
 | `LB_SAMPLE_RATE` | `JobSampleRate` | `1.0` | The share of completed first attempts sent. Every other attempt is sent. |
@@ -53,7 +57,7 @@ Every stream is on by default and has a switch of its own. The names are the Lar
 
 Two defaults differ from the Laravel client on purpose, as they do in the Rust client: requests go in batches of 100 rather than 20, and a batch waits at most 10 seconds rather than 30, because a Go server runs for days and every post costs LaraBug the same.
 
-The Laravel client's cache and mail settings (`LB_REQUEST_MAX_CACHE_EVENTS`, `LB_REQUEST_MAX_MAIL`) are not read: Go has no standard cache or mail library to record. [Telemetry](telemetry.md#what-go-does-not-tell-the-client) has more.
+Go has no standard cache or mail library, so cache calls and mail are only recorded when your application or an adapter records them. [Telemetry](telemetry.md#cache-and-mail) has how.
 
 ## How values are read
 

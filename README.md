@@ -11,7 +11,7 @@ Official Go SDK for [larabug.com](https://www.larabug.com).
 It reports to LaraBug:
 
 - **Errors and panics**, as issues, with the request, job, scheduled task or command they came from, and the errors they wrap.
-- **Telemetry**: requests with their queries and outgoing requests, queue jobs, commands, scheduled tasks and logs. On by default, as in the PHP SDK.
+- **Telemetry**: requests with their queries, outgoing requests, cache calls and mail, queue jobs, commands, scheduled tasks and logs. On by default, as in the PHP SDK.
 - **Your dependencies**, from the module list built into every Go binary, so LaraBug can check them for known vulnerabilities. Nothing to set up.
 
 The core needs nothing but the standard library and Go 1.25.
@@ -44,9 +44,11 @@ func main() {
 }
 ```
 
-Report an error with the request's context, so LaraBug knows the request it came from:
+Report an error with the request's context, so LaraBug knows the request it came from. Make it with `larabug.Errorf` (or pkg/errors), and the report shows where the error was made rather than where it was reported:
 
 ```go
+return larabug.Errorf("order %d can't be shipped: %w", id, err)
+
 larabug.Report(r.Context(), err)
 ```
 
@@ -68,6 +70,7 @@ Go has no framework that tells a library what a request, a query or a job is, so
 | Queries on `database/sql` | `larabug.Open(driver, dsn)` or `larabug.OpenDB(connector, name)` |
 | Outgoing requests | `&http.Client{Transport: larabug.Transport(nil)}` |
 | Logs from `log/slog` | `slog.New(larabug.NewLogHandler(handler))` |
+| Cache calls and mail | `larabug.RecordCache(ctx, call)`, `larabug.RecordMail(ctx, mail)` |
 | Jobs, commands, scheduled tasks | `larabug.RunJob`, `larabug.RunCommand`, `larabug.RunTask` |
 | Panics in your own goroutines | `defer larabug.Recover()` or `defer larabug.Repanic()` |
 
@@ -82,12 +85,18 @@ And the adapters, each a module of its own so the core stays free of dependencie
 | [river](https://github.com/riverqueue/river) | [`github.com/LaraBug/larabug-go/river`](river) |
 | [robfig/cron](https://github.com/robfig/cron) | [`github.com/LaraBug/larabug-go/cron`](cron) |
 | [cobra](https://github.com/spf13/cobra) | [`github.com/LaraBug/larabug-go/cobra`](cobra) |
+| [go-redis](https://github.com/redis/go-redis) | [`github.com/LaraBug/larabug-go/redis`](redis) |
 
-Cache and mail are not recorded: Go has no standard cache or mail library to hook into. There is no OpenTelemetry span processor either; the [telemetry documentation](https://www.larabug.com/docs/go/telemetry#opentelemetry) says why.
+Go has no standard cache or mail library, so beyond go-redis, cache calls and mail are recorded where your application records them. There is no OpenTelemetry span processor; the [telemetry documentation](https://www.larabug.com/docs/go/telemetry#opentelemetry) says why.
 
 ## What it costs
 
-Measured on an Apple M1 Max with Go 1.27: a route that runs eleven queries (an N+1 of ten) and makes one outgoing request. The figure is the process's CPU time per request, user and system, which includes the SDK's own goroutines and the posts to LaraBug. Medians of five runs of 20,000 requests, with `go test -run - -bench Request -count 5`, where the database, the called service and LaraBug are in memory so only the code is measured:
+Measured on an Apple M1 Max with Go 1.27: a route that runs eleven queries (an N+1 of ten) and makes one outgoing request. The figure is the process's CPU time per request, user and system, which includes the SDK's own goroutines and the posts to LaraBug. Medians of five runs of 20,000 requests, with the database, the called service and LaraBug in memory so only the code is measured:
+
+```bash
+go test -run=NONE -bench=Request -count=5
+```
+
 
 | | CPU per request | Added by the SDK | Allocations per request |
 | --- | --- | --- | --- |

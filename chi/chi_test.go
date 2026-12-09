@@ -75,17 +75,12 @@ func TestRecordsANestedRouteAndLinksItsError(t *testing.T) {
 	}
 }
 
-func TestReportsAPanicWithItsRouteAndPassesItOn(t *testing.T) {
+func TestReportsAPanicWithItsRouteAndAnswers500(t *testing.T) {
 	server := larabugtest.Start(t)
 
-	func() {
-		defer func() {
-			if value := recover(); value != "the handler panicked" {
-				t.Errorf("the panic was not passed on: %v", value)
-			}
-		}()
-		serve(router(), http.MethodGet, "/panic/1")
-	}()
+	if code := serve(router(), http.MethodGet, "/panic/1").Code; code != http.StatusInternalServerError {
+		t.Errorf("status: %d", code)
+	}
 	server.Flush(t)
 
 	request := server.Requests()[0]
@@ -98,8 +93,8 @@ func TestReportsAPanicWithItsRouteAndPassesItOn(t *testing.T) {
 	}
 }
 
-func TestChiRecovererOutsideTurnsThePanicIntoA500(t *testing.T) {
-	server := larabugtest.Start(t)
+func TestPassesAPanicOnToChisRecoverer(t *testing.T) {
+	server := larabugtest.Start(t, func(config *larabug.Config) { config.RepanicInMiddleware = true })
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)

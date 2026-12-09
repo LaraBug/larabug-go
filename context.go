@@ -141,6 +141,11 @@ type work struct {
 	queryCount    int
 	outgoing      []outgoingRecord
 	outgoingCount int
+	cache         []CacheCall
+	cacheHits     int
+	cacheMisses   int
+	mail          []mailRecord
+	mailSent      int
 	exceptions    int
 	logs          int
 	jobsQueued    int

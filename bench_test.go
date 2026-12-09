@@ -15,7 +15,7 @@ import (
 
 // What the SDK's own work costs a request, without a network to measure:
 //
-//	go test -run - -bench Request -count 5
+//	go test -run=NONE -bench=Request -count=5
 //
 // The route runs eleven queries on an in-memory driver and makes one
 // outgoing request to an in-memory transport, and the SDK posts its batches

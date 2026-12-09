@@ -51,7 +51,7 @@ func Start(t testing.TB, changes ...func(*larabug.Config)) *Server {
 		config.CapturePanics = true
 		config.Telemetry = larabug.TelemetryConfig{
 			Enabled: true, Requests: true, RequestSampleRate: 1, RequestExceptionSampleRate: 1,
-			RequestMaxQueries: 100, RequestMaxOutgoing: 50, RequestBatchSize: 100,
+			RequestMaxQueries: 100, RequestMaxOutgoing: 50, RequestMaxCacheEvents: 100, RequestMaxMail: 50, RequestBatchSize: 100,
 			Jobs: true, JobSampleRate: 1, JobBatchSize: 50, Commands: true, CommandBatchSize: 20,
 			ScheduledTasks: true, ScheduledTaskBatchSize: 20, Logs: true, LogBatchSize: 50,
 			FlushInterval: 10 * time.Second, QueueSize: 10_000,

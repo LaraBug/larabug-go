@@ -33,7 +33,7 @@ func TestListsTheModulesBuiltIntoTheBinary(t *testing.T) {
 		"github.com/jackc/pgx/v5 v5.5.0\n" +
 		"golang.org/x/net v0.0.0-20240112150000-abcdef123456\n" +
 		"github.com/acme/billing-fork v1.0.1\n" +
-		"../local (devel)\n"
+		"github.com/acme/local (devel)\n"
 	if list.content != want || list.count != 5 || list.goVersion != "go1.25.4" {
 		t.Errorf("list:\n%s", list.content)
 	}

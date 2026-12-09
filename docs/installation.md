@@ -76,9 +76,49 @@ if err := orders.Ship(ctx, id); err != nil {
 
 Besides what you report, these arrive by themselves:
 
-* A panic in a handler, through the middleware or an adapter. It is reported with the stack of where it happened, and passed on, so the server still answers as it did.
+* A panic in a handler, through the middleware or an adapter. It is reported with the stack of where it happened, and the request is answered with a 500 ([Panics](#panics) has the details).
 * With gin and echo, an error a handler returns or adds that ends in a `5xx`. A `4xx` is an answer, not a failure, and is not sent.
 * An error returned by a job, a command or a scheduled task run with `RunJob`, `RunCommand` or `RunTask`, or through the asynq, river, robfig/cron and cobra adapters.
+
+## Where an error happened
+
+A Go error does not remember where it was made, so by default a report has the stack of where `Report` was called. That is fine when you report an error where it happens. But an application that returns its errors up to one place that reports them (a handler, a job's worker, an adapter) would have every report placed there, and LaraBug groups errors by where they happen.
+
+So the client reads the stack an error carries when it carries one, and places the report where the error was made. It looks through the whole chain of wrapped errors and takes the innermost stack, the one closest to where the error began. It reads:
+
+* An error made with `larabug.Errorf`, which is `fmt.Errorf` that notes where it was called, or marked with `larabug.WithStack(err)`, with the standard library alone:
+
+```go
+func (s *Service) Ship(ctx context.Context, id int) error {
+	order, err := s.orders.Find(ctx, id)
+	if err != nil {
+		return larabug.Errorf("order %d can't be shipped: %w", id, err)
+	}
+	...
+}
+```
+
+* An error of [github.com/pkg/errors](https://github.com/pkg/errors) (`errors.New`, `errors.Wrap`, `errors.WithStack`), and of the libraries built on it, such as cockroachdb/errors: anything with a `StackTrace()` of program counters.
+* An error with a `Callers() []uintptr` method, as [github.com/go-errors/errors](https://github.com/go-errors/errors) has.
+
+Only when no error in the chain carries a stack is the stack of the call to `Report` used. Making your errors with one of these changes the file and line their reports show, and so how they group into issues.
+
+## Keeping an error out
+
+Some errors are not worth an issue: a client that went away, a record that is not there. List them in the configuration, as the Laravel client's `dont_report` does, by value, by type, or with a function of your own:
+
+```go
+larabug.Init(func(config *larabug.Config) {
+	config.Ignore = []larabug.ErrorMatcher{
+		larabug.ErrorIs(context.Canceled),
+		larabug.ErrorIs(sql.ErrNoRows),
+		larabug.ErrorAs[*NotFoundError](),
+		func(err error) bool { return strings.HasPrefix(err.Error(), "validation:") },
+	}
+})
+```
+
+An error matches when it, or an error it wraps, does, as `errors.Is` and `errors.As` say. A matching error is never reported, by `Report` or by anything else, and neither is a panic whose value is a matching error. A job whose error is ignored is still recorded, with how it ended.
 
 ## How errors become issues
 
@@ -129,7 +169,30 @@ The user is sent as you give it, so send what you would want stored: an id is en
 
 ## Panics
 
-Go has no hook for a panic that nobody recovers: it ends the program before any code of the SDK's can run. So the SDK reports the panics it is in the way of (in the middleware, the adapters and the wrappers for jobs, commands and tasks), and gives you two functions to defer where nothing else is:
+Go has no hook for a panic that nobody recovers: it ends the program before any code of the SDK's can run. So the SDK reports the panics it is in the way of (in the middleware, the adapters and the wrappers for jobs, commands and tasks), and gives you two functions to defer where nothing else is.
+
+`larabug.Middleware` reports a panic in a handler and answers the request with 500 Internal Server Error itself: net/http would otherwise close the connection without an answer. When the handler had already begun its answer, the connection is closed instead, since the status was sent. An application that recovers panics itself, to answer with a page of its own, sets `RepanicInMiddleware`, and the middleware passes the panic on once it is reported:
+
+```go
+larabug.Init(func(config *larabug.Config) {
+	config.RepanicInMiddleware = true
+})
+
+handler := recoverer(larabug.Middleware(mux))
+
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if value := recover(); value != nil && value != http.ErrAbortHandler {
+				http.Error(w, "Something went wrong on our side.", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+```
+
+The gin and echo adapters pass a panic on to the router's own recovery (`gin.Recovery()`, echo's `middleware.Recover()`), which answers the 500, so they go after it. Elsewhere, defer one of these:
 
 ```go
 func main() {
@@ -146,7 +209,7 @@ func main() {
 
 `Repanic` waits up to two seconds for the report before it panics again. `RecoverContext(ctx)` and `RepanicContext(ctx)` take a context, so the report says what the panic happened in. A deferred function runs before the stack unwinds, so the report has the stack of where the panic happened, not of where it was recovered.
 
-`LB_CAPTURE_PANICS=false` stops the middleware, the adapters and the wrappers from reporting panics; they still pass them on. `Recover` and `Repanic` always report, since deferring them is asking for it.
+`LB_CAPTURE_PANICS=false` stops the middleware, the adapters and the wrappers from reporting panics; the middleware still answers 500, and the others still pass them on. `Recover` and `Repanic` always report, since deferring them is asking for it.
 
 ## Release builds
 

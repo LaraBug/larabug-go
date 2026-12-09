@@ -25,9 +25,10 @@
 //
 // Telemetry is recorded where the application hands it over: Middleware for
 // net/http requests, Open and OpenDB for database/sql queries, Transport for
-// outgoing requests, NewLogHandler for log/slog, and RunJob, RunCommand and
-// RunTask for jobs, commands and scheduled tasks. The adapters for chi, gin,
-// echo, asynq, river, robfig/cron and cobra are modules of their own, under
+// outgoing requests, NewLogHandler for log/slog, RecordCache and RecordMail
+// for cache calls and mail, and RunJob, RunCommand and RunTask for jobs,
+// commands and scheduled tasks. The adapters for chi, gin, echo, asynq,
+// river, robfig/cron, cobra and go-redis are modules of their own, under
 // github.com/LaraBug/larabug-go.
 //
 // The documentation is at https://www.larabug.com/docs/go/installation.

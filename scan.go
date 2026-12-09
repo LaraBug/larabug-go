@@ -31,7 +31,8 @@ const (
 )
 
 // modulesList is the binary's modules as text, one per line, path and
-// version, the main module first, a replaced module as what replaced it.
+// version, the main module first, a module replaced by another as what
+// replaced it, and one replaced by a directory by its own path.
 type modulesList struct {
 	content   string
 	goVersion string
@@ -58,10 +59,18 @@ func modulesOf(info *debug.BuildInfo) modulesList {
 
 	add(info.Main.Path, info.Main.Version)
 	for _, dep := range info.Deps {
-		if dep.Replace != nil {
-			add(dep.Replace.Path, dep.Replace.Version)
-		} else {
+		switch {
+		case dep.Replace == nil:
 			add(dep.Path, dep.Version)
+		case dep.Replace.Version == "":
+			// Replaced by a directory on disk: the module's own path, since
+			// the directory's says nothing to LaraBug and names a place on
+			// the machine that built the binary.
+			add(dep.Path, "(devel)")
+		default:
+			// Replaced by another module, a fork: that module is the code
+			// in the binary.
+			add(dep.Replace.Path, dep.Replace.Version)
 		}
 	}
 

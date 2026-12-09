@@ -262,3 +262,36 @@ func TestWritesTheParentIntoMetadata(t *testing.T) {
 		t.Error("reading the parent")
 	}
 }
+
+func TestAJobThatReleasesItselfIsSnoozedWithoutAnIssue(t *testing.T) {
+	lb := larabugtest.Start(t)
+	var mu sync.Mutex
+	released := false
+	client, wait := riverOn(t, func(context.Context, *river.Job[sendArgs]) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if !released {
+			released = true
+			return larabug.Release(time.Millisecond)
+		}
+		return nil
+	})
+
+	if _, err := client.Insert(context.Background(), sendArgs{To: 1}, &river.InsertOpts{MaxAttempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wait(2)
+	lb.Flush(t)
+
+	jobs := lb.Jobs()
+	if len(jobs) != 2 || jobs[0]["status"] != "released" || jobs[1]["status"] != "completed" {
+		t.Fatalf("jobs: %v", jobs)
+	}
+	// A snooze does not use the only attempt up.
+	if jobs[1]["attempts"] != float64(1) {
+		t.Errorf("attempts: %v", jobs[1]["attempts"])
+	}
+	if reports := lb.Reports(); len(reports) != 0 {
+		t.Errorf("a release was reported: %v", reports)
+	}
+}

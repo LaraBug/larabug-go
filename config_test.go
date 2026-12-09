@@ -27,6 +27,8 @@ func TestTelemetryIsOnByDefaultWithThePHPSDKsDefaults(t *testing.T) {
 		RequestExceptionSampleRate: 1,
 		RequestMaxQueries:          100,
 		RequestMaxOutgoing:         50,
+		RequestMaxCacheEvents:      100,
+		RequestMaxMail:             50,
 		RequestBatchSize:           100,
 		Jobs:                       true,
 		JobSampleRate:              1,
@@ -67,6 +69,8 @@ func TestReadsEverySettingFromTheEnvironment(t *testing.T) {
 		"LB_REQUEST_EXCEPTION_SAMPLE_RATE": "0.5",
 		"LB_REQUEST_MAX_QUERIES":           "10",
 		"LB_REQUEST_MAX_OUTGOING":          "5",
+		"LB_REQUEST_MAX_CACHE_EVENTS":      "6",
+		"LB_REQUEST_MAX_MAIL":              "4",
 		"LB_REQUEST_BATCH_SIZE":            "9000",
 		"LB_TRACK_JOBS":                    "0",
 		"LB_SAMPLE_RATE":                   "0.25",
@@ -97,7 +101,7 @@ func TestReadsEverySettingFromTheEnvironment(t *testing.T) {
 	if telemetry.RequestSampleRate != 1 || telemetry.RequestExceptionSampleRate != 0.5 || telemetry.JobSampleRate != 0.25 {
 		t.Errorf("rates: %+v", telemetry)
 	}
-	if telemetry.RequestMaxQueries != 10 || telemetry.RequestMaxOutgoing != 5 || telemetry.RequestBatchSize != 500 || telemetry.JobBatchSize != 10 ||
+	if telemetry.RequestMaxQueries != 10 || telemetry.RequestMaxOutgoing != 5 || telemetry.RequestMaxCacheEvents != 6 || telemetry.RequestMaxMail != 4 || telemetry.RequestBatchSize != 500 || telemetry.JobBatchSize != 10 ||
 		telemetry.CommandBatchSize != 7 || telemetry.ScheduledTaskBatchSize != 8 || telemetry.LogBatchSize != 3 {
 		t.Errorf("sizes: %+v", telemetry)
 	}

@@ -63,6 +63,23 @@ type Config struct {
 	// "*.example.com" matches every host under example.com. None by default.
 	TracePropagationTargets []string
 
+	// Ignore lists the errors that are never reported, as the PHP SDK's
+	// dont_report does: ErrorIs(err) for an error value, ErrorAs[T]() for an
+	// error type, or any func(error) bool. An error matches when it, or an
+	// error it wraps, does. A panic whose value is a matching error is not
+	// reported either.
+	//
+	//	config.Ignore = []larabug.ErrorMatcher{
+	//		larabug.ErrorIs(context.Canceled),
+	//		larabug.ErrorAs[*NotFoundError](),
+	//	}
+	Ignore []ErrorMatcher
+
+	// RepanicInMiddleware makes Middleware pass a panic on after reporting
+	// it, for an application with a recoverer of its own outside it. By
+	// default Middleware answers 500 itself.
+	RepanicInMiddleware bool
+
 	// Fingerprint, when set, is asked for the fingerprint of every error
 	// that has none of its own. Errors with the same fingerprint are one
 	// issue in LaraBug. An empty answer keeps LaraBug's own grouping.
@@ -99,6 +116,13 @@ type TelemetryConfig struct {
 	// RequestMaxOutgoing is how many outgoing requests a request keeps.
 	// LB_REQUEST_MAX_OUTGOING, else 50.
 	RequestMaxOutgoing int
+	// RequestMaxCacheEvents is how many cache calls (RecordCache) a request
+	// keeps. Its hits and misses are counted past it.
+	// LB_REQUEST_MAX_CACHE_EVENTS, else 100.
+	RequestMaxCacheEvents int
+	// RequestMaxMail is how many mails (RecordMail) a request, job or command
+	// keeps. LB_REQUEST_MAX_MAIL, else 50.
+	RequestMaxMail int
 	// RequestBatchSize is how many requests go in one batch, from 1 to 500.
 	// LB_REQUEST_BATCH_SIZE, else 100.
 	RequestBatchSize int
@@ -183,6 +207,8 @@ func defaultConfig() Config {
 			RequestExceptionSampleRate: 1,
 			RequestMaxQueries:          100,
 			RequestMaxOutgoing:         50,
+			RequestMaxCacheEvents:      100,
+			RequestMaxMail:             50,
 			RequestBatchSize:           100,
 			Jobs:                       true,
 			JobSampleRate:              1,
@@ -269,6 +295,8 @@ func configFromEnv(lookup func(string) (string, bool)) Config {
 	rate("LB_REQUEST_EXCEPTION_SAMPLE_RATE", &telemetry.RequestExceptionSampleRate)
 	count("LB_REQUEST_MAX_QUERIES", &telemetry.RequestMaxQueries)
 	count("LB_REQUEST_MAX_OUTGOING", &telemetry.RequestMaxOutgoing)
+	count("LB_REQUEST_MAX_CACHE_EVENTS", &telemetry.RequestMaxCacheEvents)
+	count("LB_REQUEST_MAX_MAIL", &telemetry.RequestMaxMail)
 	count("LB_REQUEST_BATCH_SIZE", &telemetry.RequestBatchSize)
 	flag("LB_TRACK_JOBS", &telemetry.Jobs)
 	rate("LB_SAMPLE_RATE", &telemetry.JobSampleRate)
@@ -311,6 +339,8 @@ func (config Config) normalised() Config {
 	telemetry.JobSampleRate = clampRate(telemetry.JobSampleRate)
 	telemetry.RequestMaxQueries = max(telemetry.RequestMaxQueries, 0)
 	telemetry.RequestMaxOutgoing = max(telemetry.RequestMaxOutgoing, 0)
+	telemetry.RequestMaxCacheEvents = max(telemetry.RequestMaxCacheEvents, 0)
+	telemetry.RequestMaxMail = max(telemetry.RequestMaxMail, 0)
 	telemetry.RequestBatchSize = min(max(telemetry.RequestBatchSize, 1), 500)
 	telemetry.JobBatchSize = min(max(telemetry.JobBatchSize, 1), 1000)
 	telemetry.CommandBatchSize = min(max(telemetry.CommandBatchSize, 1), 500)

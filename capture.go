@@ -35,8 +35,11 @@ const maxCauses = 20
 const maxFingerprintLength = 190
 
 // Report sends an error to LaraBug, with the errors it wraps and the stack of
+// where it was made, when an error in its chain carries one (Errorf,
+// WithStack, github.com/pkg/errors, github.com/go-errors/errors), or else of
 // the code that calls Report. It returns at once: the report is queued and
-// sent by the SDK's own goroutine, and dropped when the queue is full.
+// sent by the SDK's own goroutine, and dropped when the queue is full. An
+// error that Config.Ignore matches is not sent.
 //
 // The context says what the error happened in: the request, job, command or
 // task, the user, and the values added with WithValue. A nil error, or a call
@@ -128,6 +131,9 @@ func (c *client) capture(ctx context.Context, err error, panicked any, pcs []uin
 	}
 
 	if panicked != nil {
+		if asError, ok := panicked.(error); ok && c.ignored(asError) {
+			return
+		}
 		e.class = "panic"
 		if asError, ok := panicked.(error); ok {
 			err = asError
@@ -137,6 +143,16 @@ func (c *client) capture(ctx context.Context, err error, panicked any, pcs []uin
 	}
 
 	if err != nil {
+		if panicked == nil {
+			if c.ignored(err) {
+				return
+			}
+			// Where the error was made, when it says, rather than where it
+			// is reported.
+			if carried := stackOf(err); len(carried) > 0 {
+				e.pcs = carried
+			}
+		}
 		if e.class == "" {
 			e.class = errorClass(err)
 		}
@@ -164,6 +180,7 @@ var wrapperTypes = map[string]bool{
 	"*fmt.wrapErrors":        true,
 	"*errors.joinError":      true,
 	"*larabug.fingerprinted": true,
+	"*larabug.withStack":     true,
 }
 
 // errorClass is an error's type as %T prints it, or, for a standard wrapper,

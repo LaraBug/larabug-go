@@ -84,6 +84,10 @@ type requestRecord struct {
 	queryCount             int
 	outgoing               []outgoingRecord
 	outgoingCount          int
+	cache                  []CacheCall
+	cacheHits, cacheMisses int
+	mail                   []mailRecord
+	mailSent               int
 	exceptions, logs       int
 	jobsQueued             int
 	details                *requestDetails
@@ -148,9 +152,12 @@ func (r *requestRecord) toJSON(id identity, known statements) any {
 		IP:             details.ip,
 		SQL:            sql,
 		Outgoing:       outgoing,
-		Mail:           []any{},
+		Mail:           mailAsJSON(r.mail, r.started),
 		Notifications:  []any{},
-		Cache:          []any{},
+		Cache:          cacheAsJSON(r.cache, r.started),
+		CacheHits:      r.cacheHits,
+		CacheMisses:    r.cacheMisses,
+		MailSent:       r.mailSent,
 		Queries:        r.queryCount,
 		OutgoingCount:  r.outgoingCount,
 		JobsQueued:     r.jobsQueued,
@@ -189,9 +196,9 @@ type requestJSON struct {
 	IP             string         `json:"ip"`
 	SQL            []queryJSON    `json:"sql"`
 	Outgoing       []outgoingJSON `json:"outgoing"`
-	Mail           []any          `json:"mail"`
+	Mail           []mailJSON     `json:"mail"`
 	Notifications  []any          `json:"notifications"`
-	Cache          []any          `json:"cache"`
+	Cache          []cacheJSON    `json:"cache"`
 
 	// Go has no phases to time a request by.
 	BootstrapMs        float64 `json:"bootstrap_ms"`
@@ -274,6 +281,8 @@ type jobRecord struct {
 	maxTries, timeout      int
 	status                 JobStatus
 	sampleRate             float64
+	mail                   []mailRecord
+	mailSent               int
 }
 
 func (*jobRecord) stream() stream { return streamJobs }
@@ -299,8 +308,8 @@ func (r *jobRecord) toJSON(id identity, _ statements) any {
 		"reserved_at":  iso8601(r.started),
 		"duration_ms":  milliseconds(r.ended.Sub(r.started)),
 		"memory_usage": nil,
-		"mail":         []any{},
-		"mail_sent":    0,
+		"mail":         mailAsJSON(r.mail, r.started),
+		"mail_sent":    r.mailSent,
 		"sample_rate":  r.sampleRate,
 		"environment":  id.environment,
 	}
@@ -321,6 +330,8 @@ type commandRecord struct {
 	duration               time.Duration
 	name, arguments        string
 	exitCode               int
+	mail                   []mailRecord
+	mailSent               int
 }
 
 func (*commandRecord) stream() stream { return streamCommands }
@@ -334,8 +345,8 @@ func (r *commandRecord) toJSON(id identity, _ statements) any {
 		"trace_id":        r.traceID,
 		"parent_trace_id": r.parentTraceID,
 		"arguments":       truncateRunes(maskText(r.arguments), 1000),
-		"mail":            []any{},
-		"mail_sent":       0,
+		"mail":            mailAsJSON(r.mail, r.started),
+		"mail_sent":       r.mailSent,
 		"environment":     id.environment,
 		"release":         id.release,
 		"host":            id.host,
