@@ -1,0 +1,215 @@
+# The exported API
+
+The package is `github.com/LaraBug/larabug-go`, imported as `larabug`. This page lists everything it exports, so an application (and the suite that tests the SDK) can be written against it before the documentation is finished. Once a name is here it stays, with the same meaning. The adapters are separate modules in this repository, listed at the end.
+
+## Starting and stopping
+
+```go
+func Init(configure ...func(*Config)) error
+func Close()
+func Flush(timeout time.Duration) bool
+func Enabled() bool
+const Version = "0.1.0"
+var ErrInvalidDSN error
+```
+
+`Init` reads the configuration from the environment (`LB_DSN`, `APP_ENV`, `LB_ENVIRONMENTS`, `LB_RELEASE`, `LB_TELEMETRY` and the rest), lets each function change it, and starts the SDK. Without a DSN, or outside `LB_ENVIRONMENTS`, it starts nothing and returns nil. An invalid DSN returns an error wrapping `ErrInvalidDSN`. `Close` waits up to five seconds for what is queued and stops the SDK; `Init` may start it again. `Flush` waits for the queues without stopping anything.
+
+```go
+type Config struct {
+	DSN                     string
+	Environment             string
+	Environments            []string
+	Release                 string
+	Host                    string
+	CapturePanics           bool
+	QueueSize               int
+	Timeout                 time.Duration
+	CVEScan                 CVEScan
+	TracePropagationTargets []string
+	Fingerprint             func(err error) string
+	HTTPClient              *http.Client
+	Telemetry               TelemetryConfig
+}
+
+type TelemetryConfig struct {
+	Enabled                    bool
+	Requests                   bool
+	RequestSampleRate          float64
+	RequestExceptionSampleRate float64
+	RequestMaxQueries          int
+	RequestMaxOutgoing         int
+	RequestBatchSize           int
+	Jobs                       bool
+	JobSampleRate              float64
+	JobBatchSize               int
+	Commands                   bool
+	CommandBatchSize           int
+	ScheduledTasks             bool
+	ScheduledTaskBatchSize     int
+	Logs                       bool
+	LogsLevel                  slog.Level
+	LogBatchSize               int
+	FlushInterval              time.Duration
+	QueueSize                  int
+}
+
+type CVEScan int
+const (
+	CVEScanAuto CVEScan = iota
+	CVEScanAlways
+	CVEScanOff
+)
+```
+
+## Errors and panics
+
+```go
+func Report(ctx context.Context, err error)
+func Recover()
+func RecoverContext(ctx context.Context)
+func Repanic()
+func RepanicContext(ctx context.Context)
+func WithFingerprint(err error, fingerprint string) error
+```
+
+`Report` queues an error with its wrapped causes and the stack of its caller. `Recover` and `RecoverContext` are deferred; they report a panic and stop it. `Repanic` and `RepanicContext` report it, wait up to two seconds for the report, and panic again with the same value.
+
+An error can also carry these methods, anywhere down its chain:
+
+```go
+LaraBugFingerprint() string // its fingerprint
+LaraBugCode() string        // its code
+SQLState() string           // its code, as pgx and lib/pq errors have it
+```
+
+## Context
+
+```go
+type User map[string]any
+func WithUser(ctx context.Context, user User) context.Context
+func WithValue(ctx context.Context, key string, value any) context.Context
+func TraceID(ctx context.Context) string
+```
+
+`WithUser` sets who an error happened to; its `"id"` is also the request's user. `WithValue` adds a value to the error reports made with the context, masked when its name looks like a secret. `TraceID` is the id of the request, job, command or task the context belongs to, to hand to a job it queues.
+
+## Telemetry
+
+```go
+func Middleware(next http.Handler) http.Handler
+func SetRoute(ctx context.Context, pattern string)
+
+func StartRequest(r *http.Request) (*http.Request, *RequestRecording)
+func (*RequestRecording) SetRoute(pattern string)
+func (*RequestRecording) SetRouteAction(name string)
+func (*RequestRecording) Finish(status int, responseSize int64)
+func (*RequestRecording) Panicked(value any)
+
+func Transport(base http.RoundTripper) http.RoundTripper
+
+func Open(driverName, dataSourceName string) (*sql.DB, error)
+func OpenDB(connector driver.Connector, connection string) *sql.DB
+func WrapConnector(connector driver.Connector, connection string) driver.Connector
+func WrapDriver(d driver.Driver, connection string) driver.Driver
+
+func NewLogHandler(next slog.Handler) slog.Handler
+
+type Job struct {
+	Name          string
+	ID            string
+	Connection    string
+	Queue         string
+	Attempt       int
+	MaxTries      int
+	Timeout       time.Duration
+	ParentTraceID string
+	Retries       func(err error) bool
+}
+func RunJob(ctx context.Context, job Job, run func(ctx context.Context) error) error
+
+type Command struct {
+	Name      string
+	Arguments string
+}
+func RunCommand(ctx context.Context, command Command, run func(ctx context.Context) error) error
+
+type Task struct {
+	Name       string
+	Expression string
+}
+func RunTask(ctx context.Context, task Task, run func(ctx context.Context) error) error
+func SkipTask(ctx context.Context, task Task)
+
+type JobStatus string  // JobCompleted, JobReleased, JobFailed
+type TaskStatus string // TaskRan, TaskFailed, TaskSkipped
+```
+
+`Middleware` records requests on any `net/http` router, and takes the route from `Request.Pattern` (Go 1.22's mux) or from `SetRoute`. `StartRequest` is the same recording for a router that is not `net/http`, which the adapters use. `Transport` records outgoing requests. `Open`, `OpenDB`, `WrapConnector` and `WrapDriver` record queries. `NewLogHandler` sends log lines and passes them on to `next`. `RunJob`, `RunCommand` and `RunTask` run a function as a job attempt, a command or a scheduled task run, and record how it ended.
+
+## Dependencies
+
+```go
+func ScanNow(ctx context.Context) ScanResult
+func ScanBinary(ctx context.Context, path string) (ScanResult, error)
+
+type ScanResult struct {
+	Outcome ScanOutcome
+	Status  int
+	Reason  string
+	Message string
+	Modules int
+}
+func (ScanResult) OK() bool
+func (ScanResult) String() string
+
+type ScanOutcome int // ScanNotRunning, ScanNothingToSend, ScanNotSent, ScanQueued, ScanUnchanged, ScanSkipped, ScanAccepted, ScanRefused, ScanNoAnswer
+```
+
+## Checking the setup
+
+```go
+func SendTestReport(ctx context.Context) TestResult
+
+type TestResult struct {
+	Outcome      TestOutcome
+	Status       int
+	Reason       NotRunningReason
+	Environment  string
+	Environments []string
+}
+func (TestResult) OK() bool
+func (TestResult) String() string
+
+type TestOutcome int      // TestNotRunning, TestAccepted, TestRefused, TestNoAnswer, TestNotSent
+type NotRunningReason int // ReasonRunning, ReasonNotStarted, ReasonNoDSN, ReasonInvalidDSN, ReasonEnvironment
+```
+
+## The DSN
+
+```go
+type DSN struct {
+	LoginKey   string
+	ProjectKey string
+	Endpoint   string
+}
+func ParseDSN(value string) (DSN, error)
+var ErrDSNEmpty, ErrDSNInvalid, ErrDSNScheme, ErrDSNHost, ErrDSNLoginKey, ErrDSNProjectKey error
+```
+
+## Adapters
+
+Each is a module of its own, so the core needs nothing but the standard library.
+
+| Module | For |
+| --- | --- |
+| `github.com/LaraBug/larabug-go/chi` | chi's route patterns |
+| `github.com/LaraBug/larabug-go/gin` | gin |
+| `github.com/LaraBug/larabug-go/echo` | echo v4 |
+| `github.com/LaraBug/larabug-go/asynq` | asynq jobs, and their parent request |
+| `github.com/LaraBug/larabug-go/river` | river jobs, and their parent request |
+| `github.com/LaraBug/larabug-go/cron` | robfig/cron scheduled tasks |
+| `github.com/LaraBug/larabug-go/cobra` | cobra commands |
+| `github.com/LaraBug/larabug-go/cmd/larabug` | the `larabug test` and `larabug scan` command |
+
+Until a section is marked done in the pull request, its signatures are the plan and may still gain a field. They will not lose one.
