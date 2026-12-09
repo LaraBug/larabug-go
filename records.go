@@ -305,6 +305,7 @@ const (
 type taskRecord struct {
 	traceID, parentTraceID string
 	name, expression       string
+	withoutOverlapping     bool
 	status                 TaskStatus
 	duration               time.Duration
 	ranAt                  time.Time
@@ -320,7 +321,7 @@ func (r *taskRecord) toJSON(id identity, _ statements) map[string]any {
 		"duration_ms":         milliseconds(r.duration),
 		"trace_id":            r.traceID,
 		"parent_trace_id":     r.parentTraceID,
-		"without_overlapping": 0,
+		"without_overlapping": boolNumber(r.withoutOverlapping),
 		"environment":         id.environment,
 		"release":             id.release,
 		"host":                id.host,

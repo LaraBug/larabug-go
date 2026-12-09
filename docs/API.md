@@ -134,9 +134,12 @@ type Command struct {
 }
 func RunCommand(ctx context.Context, command Command, run func(ctx context.Context) error) error
 
+func JobQueued(ctx context.Context) string
+
 type Task struct {
-	Name       string
-	Expression string
+	Name               string
+	Expression         string
+	WithoutOverlapping bool
 }
 func RunTask(ctx context.Context, task Task, run func(ctx context.Context) error) error
 func SkipTask(ctx context.Context, task Task)
@@ -145,7 +148,7 @@ type JobStatus string  // JobCompleted, JobReleased, JobFailed
 type TaskStatus string // TaskRan, TaskFailed, TaskSkipped
 ```
 
-`Middleware` records requests on any `net/http` router, and takes the route from `Request.Pattern` (Go 1.22's mux) or from `SetRoute`. `StartRequest` is the same recording for a router that is not `net/http`, which the adapters use. `Transport` records outgoing requests. `Open`, `OpenDB`, `WrapConnector` and `WrapDriver` record queries. `NewLogHandler` sends log lines and passes them on to `next`. `RunJob`, `RunCommand` and `RunTask` run a function as a job attempt, a command or a scheduled task run, and record how it ended.
+`Middleware` records requests on any `net/http` router, and takes the route from `Request.Pattern` (Go 1.22's mux) or from `SetRoute`. `StartRequest` is the same recording for a router that is not `net/http`, which the adapters use. `Transport` records outgoing requests. `Open`, `OpenDB`, `WrapConnector` and `WrapDriver` record queries. `NewLogHandler` sends log lines and passes them on to `next`. `JobQueued` counts a job queued from a request and returns the id to give the job as its `ParentTraceID`. `RunJob`, `RunCommand` and `RunTask` run a function as a job attempt, a command or a scheduled task run, and record how it ended.
 
 ## Dependencies
 

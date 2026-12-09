@@ -14,6 +14,21 @@ import (
 // and log lines are linked to. The adapters for asynq, river, robfig/cron and
 // cobra call these.
 
+// JobQueued notes that a job is being queued from the work the context
+// belongs to, which a request counts, and returns the id to give the job as
+// its Job.ParentTraceID, so LaraBug links the job to what queued it. Outside
+// any work it returns "".
+func JobQueued(ctx context.Context) string {
+	w := workFrom(ctx)
+	if w == nil {
+		return ""
+	}
+	w.mu.Lock()
+	w.jobsQueued++
+	w.mu.Unlock()
+	return w.traceID
+}
+
 // Job is one attempt of a queued job.
 type Job struct {
 	// Name is what the job is, such as "email:send". LaraBug groups attempts
@@ -230,6 +245,9 @@ type Task struct {
 	// Expression is its schedule, as a cron expression such as "*/5 * * * *".
 	// LaraBug reads it to notice a run that did not happen.
 	Expression string
+	// WithoutOverlapping says that a run is skipped while the last one still
+	// runs, as the scheduler was told.
+	WithoutOverlapping bool
 }
 
 // RunTask runs a scheduled task and records the run: ran when run returns
@@ -287,13 +305,14 @@ func (c *client) finishTask(w *work, task Task, status TaskStatus) {
 		duration = 0
 	}
 	t.send(&taskRecord{
-		traceID:       w.traceID,
-		parentTraceID: w.parentTraceID,
-		name:          task.Name,
-		expression:    task.Expression,
-		status:        status,
-		duration:      duration,
-		ranAt:         w.started,
+		traceID:            w.traceID,
+		parentTraceID:      w.parentTraceID,
+		name:               task.Name,
+		expression:         task.Expression,
+		withoutOverlapping: task.WithoutOverlapping,
+		status:             status,
+		duration:           duration,
+		ranAt:              w.started,
 	})
 }
 
