@@ -111,7 +111,8 @@ func scheduledScanFor(config Config) *scheduledScan {
 	if !ok {
 		return nil
 	}
-	if config.CVEScan == CVEScanAuto && !sendsByItself(info, config.Environment) {
+	executable, _ := os.Executable()
+	if config.CVEScan == CVEScanAuto && !sendsByItself(info, config.Environment, executable) {
 		return nil
 	}
 	list := modulesOf(info)
@@ -124,14 +125,10 @@ func scheduledScanFor(config Config) *scheduledScan {
 // sendsByItself is CVEScanAuto's rule: not in the local environment, not from
 // a test binary, and not from a program started with go run, whose binary
 // lives in a go-build directory.
-func sendsByItself(info *debug.BuildInfo, environment string) bool {
-	if environment == "local" || strings.HasSuffix(info.Path, ".test") {
-		return false
-	}
-	if executable, err := os.Executable(); err == nil && strings.Contains(filepath.ToSlash(executable), "/go-build") {
-		return false
-	}
-	return true
+func sendsByItself(info *debug.BuildInfo, environment, executable string) bool {
+	return environment != "local" &&
+		!strings.HasSuffix(info.Path, ".test") &&
+		!strings.Contains(filepath.ToSlash(executable), "/go-build")
 }
 
 // ScanOutcome is what became of a scan.

@@ -3,7 +3,6 @@ package larabug
 import (
 	"crypto/md5"
 	"encoding/hex"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -488,8 +487,4 @@ func routePattern(pattern string) string {
 		pattern = "/"
 	}
 	return pattern
-}
-
-func formatFloat(value float64) string {
-	return fmt.Sprintf("%g", value)
 }
