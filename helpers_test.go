@@ -28,7 +28,7 @@ type received struct {
 	at     time.Time
 }
 
-func newFakeLaraBug(t *testing.T) *fakeLaraBug {
+func newFakeLaraBug(t testing.TB) *fakeLaraBug {
 	t.Helper()
 	fake := &fakeLaraBug{answer: func(map[string]any) (int, map[string]string, string) { return 200, nil, `{"id":"1"}` }}
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

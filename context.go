@@ -3,7 +3,6 @@ package larabug
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"strings"
@@ -173,12 +172,13 @@ func withWork(ctx context.Context, w *work) context.Context {
 // newWork starts a piece of work with an id of its own and, when it was
 // started by other work, that work's id as its parent.
 func newWork(kind workKind, parentTraceID string) *work {
-	id, bytes := newTraceID(time.Now())
+	now := time.Now()
+	id, bytes := newTraceID(now)
 	return &work{
 		kind:          kind,
 		traceID:       id,
 		parentTraceID: parentTraceID,
-		started:       time.Now(),
+		started:       now,
 		roll:          rollOf(bytes),
 	}
 }
@@ -188,11 +188,17 @@ func (w *work) snapshotOrigin() origin {
 	defer w.mu.Unlock()
 	o := w.origin
 	o.kind = w.kind
-	if o.route == "" && w.request != nil && w.request.Pattern != "" {
-		o.route = routePattern(w.request.Pattern)
-	}
-	if o.headers != nil {
-		o.headers = o.headers.Clone()
+	// A request's details are read when an error needs them, not for every
+	// request.
+	if r := w.request; r != nil {
+		o.method = r.Method
+		o.path = r.URL.Path
+		o.url = fullURL(r)
+		o.ip = remoteIP(r)
+		o.headers = r.Header.Clone()
+		if o.route == "" && r.Pattern != "" {
+			o.route = routePattern(r.Pattern)
+		}
 	}
 	return o
 }
@@ -218,8 +224,17 @@ func newTraceID(now time.Time) (string, [16]byte) {
 
 // dashed writes 16 bytes as xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.
 func dashed(bytes [16]byte) string {
-	text := hex.EncodeToString(bytes[:])
-	return fmt.Sprintf("%s-%s-%s-%s-%s", text[:8], text[8:12], text[12:16], text[16:20], text[20:])
+	var text [36]byte
+	hex.Encode(text[0:8], bytes[0:4])
+	text[8] = '-'
+	hex.Encode(text[9:13], bytes[4:6])
+	text[13] = '-'
+	hex.Encode(text[14:18], bytes[6:8])
+	text[18] = '-'
+	hex.Encode(text[19:23], bytes[8:10])
+	text[23] = '-'
+	hex.Encode(text[24:36], bytes[10:16])
+	return string(text[:])
 }
 
 // rollOf is a number between 0 and 1 for sampling, from an id's random half.

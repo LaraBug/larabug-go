@@ -38,7 +38,7 @@ func (s stream) recordsKey() string {
 // batch.
 type record interface {
 	stream() stream
-	toJSON(id identity, known statements) map[string]any
+	toJSON(id identity, known statements) any
 }
 
 type queryRecord struct {
@@ -90,7 +90,7 @@ type requestRecord struct {
 
 func (*requestRecord) stream() stream { return streamRequests }
 
-func (r *requestRecord) toJSON(id identity, known statements) map[string]any {
+func (r *requestRecord) toJSON(id identity, known statements) any {
 	path := "/" + strings.TrimLeft(r.path, "/")
 	if r.route != "" {
 		// A secret route parameter is masked, as it is in an error report.
@@ -107,79 +107,131 @@ func (r *requestRecord) toJSON(id identity, known statements) map[string]any {
 		headers = truncateRunes(string(encoded), 16_000)
 	}
 
-	sql := make([]map[string]any, 0, len(r.queries))
+	sql := make([]queryJSON, 0, len(r.queries))
 	for _, query := range r.queries {
 		normalised, hash := known.normalise(query.connection, query.sql)
-		sql = append(sql, map[string]any{
-			"sql":         normalised,
-			"hash":        hash,
-			"connection":  query.connection,
-			"duration_ms": milliseconds(query.duration),
-			"start_ms":    offsetMilliseconds(r.started, query.started),
+		sql = append(sql, queryJSON{
+			SQL:        normalised,
+			Hash:       hash,
+			Connection: query.connection,
+			DurationMs: milliseconds(query.duration),
+			StartMs:    offsetMilliseconds(r.started, query.started),
 		})
 	}
 
-	outgoing := make([]map[string]any, 0, len(r.outgoing))
+	outgoing := make([]outgoingJSON, 0, len(r.outgoing))
 	for _, request := range r.outgoing {
-		outgoing = append(outgoing, outgoingJSON(request, r.started))
+		outgoing = append(outgoing, outgoingAsJSON(request, r.started))
 	}
 
-	record := map[string]any{
-		"timestamp":       withMilliseconds(r.started),
-		"method":          strings.ToUpper(r.method),
-		"route_path":      r.route,
-		"route_name":      "",
-		"route_domain":    "",
-		"route_action":    truncateRunes(r.routeAction, 255),
-		"path":            path,
-		"query_keys":      queryKeys(details.rawQuery),
-		"status_code":     r.status,
-		"duration_ms":     milliseconds(r.duration),
-		"sample_rate":     r.sampleRate,
-		"trace_id":        r.traceID,
-		"parent_trace_id": r.parentTraceID,
-		"exception_id":    "",
-		"user_agent":      truncateRunes(details.userAgent, 500),
-		"host":            id.host,
-		"headers":         headers,
-		"payload":         "",
-		"memory_peak_kb":  0,
-		"request_size":    max(details.requestSize, 0),
-		"response_size":   r.responseSize,
-		"environment":     id.environment,
-		"release":         id.release,
-		"user_identifier": details.userIdentifier,
-		"ip":              details.ip,
-		"sql":             sql,
-		"outgoing":        outgoing,
-		"mail":            []any{},
-		"notifications":   []any{},
-		"cache":           []any{},
-
-		// Go has no phases to time a request by.
-		"bootstrap_ms":         0.0,
-		"before_middleware_ms": 0.0,
-		"action_ms":            0.0,
-		"render_ms":            0.0,
-		"after_middleware_ms":  0.0,
-		"sending_ms":           0.0,
-		"terminating_ms":       0.0,
-
-		"queries":            r.queryCount,
-		"cache_hits":         0,
-		"cache_misses":       0,
-		"outgoing_requests":  r.outgoingCount,
-		"jobs_queued":        r.jobsQueued,
-		"mail_sent":          0,
-		"notifications_sent": 0,
-		"exceptions":         r.exceptions,
-		"logs":               r.logs,
+	return requestJSON{
+		Timestamp:      withMilliseconds(r.started),
+		Method:         strings.ToUpper(r.method),
+		RoutePath:      r.route,
+		RouteAction:    truncateRunes(r.routeAction, 255),
+		Path:           path,
+		QueryKeys:      queryKeys(details.rawQuery),
+		StatusCode:     r.status,
+		DurationMs:     milliseconds(r.duration),
+		SampleRate:     r.sampleRate,
+		TraceID:        r.traceID,
+		ParentTraceID:  r.parentTraceID,
+		UserAgent:      truncateRunes(details.userAgent, 500),
+		Host:           id.host,
+		Headers:        headers,
+		RequestSize:    max(details.requestSize, 0),
+		ResponseSize:   r.responseSize,
+		Environment:    id.environment,
+		Release:        id.release,
+		UserIdentifier: details.userIdentifier,
+		IP:             details.ip,
+		SQL:            sql,
+		Outgoing:       outgoing,
+		Mail:           []any{},
+		Notifications:  []any{},
+		Cache:          []any{},
+		Queries:        r.queryCount,
+		OutgoingCount:  r.outgoingCount,
+		JobsQueued:     r.jobsQueued,
+		Exceptions:     r.exceptions,
+		Logs:           r.logs,
 	}
-
-	return record
 }
 
-func outgoingJSON(request outgoingRecord, start time.Time) map[string]any {
+// requestJSON is a request as the PHP SDK sends it. What Go has no value for
+// is sent empty or zero.
+type requestJSON struct {
+	Timestamp      string         `json:"timestamp"`
+	Method         string         `json:"method"`
+	RoutePath      string         `json:"route_path"`
+	RouteName      string         `json:"route_name"`
+	RouteDomain    string         `json:"route_domain"`
+	RouteAction    string         `json:"route_action"`
+	Path           string         `json:"path"`
+	QueryKeys      string         `json:"query_keys"`
+	StatusCode     int            `json:"status_code"`
+	DurationMs     float64        `json:"duration_ms"`
+	SampleRate     float64        `json:"sample_rate"`
+	TraceID        string         `json:"trace_id"`
+	ParentTraceID  string         `json:"parent_trace_id"`
+	ExceptionID    string         `json:"exception_id"`
+	UserAgent      string         `json:"user_agent"`
+	Host           string         `json:"host"`
+	Headers        string         `json:"headers"`
+	Payload        string         `json:"payload"`
+	MemoryPeakKB   int            `json:"memory_peak_kb"`
+	RequestSize    int64          `json:"request_size"`
+	ResponseSize   int64          `json:"response_size"`
+	Environment    string         `json:"environment"`
+	Release        string         `json:"release"`
+	UserIdentifier string         `json:"user_identifier"`
+	IP             string         `json:"ip"`
+	SQL            []queryJSON    `json:"sql"`
+	Outgoing       []outgoingJSON `json:"outgoing"`
+	Mail           []any          `json:"mail"`
+	Notifications  []any          `json:"notifications"`
+	Cache          []any          `json:"cache"`
+
+	// Go has no phases to time a request by.
+	BootstrapMs        float64 `json:"bootstrap_ms"`
+	BeforeMiddlewareMs float64 `json:"before_middleware_ms"`
+	ActionMs           float64 `json:"action_ms"`
+	RenderMs           float64 `json:"render_ms"`
+	AfterMiddlewareMs  float64 `json:"after_middleware_ms"`
+	SendingMs          float64 `json:"sending_ms"`
+	TerminatingMs      float64 `json:"terminating_ms"`
+
+	Queries           int `json:"queries"`
+	CacheHits         int `json:"cache_hits"`
+	CacheMisses       int `json:"cache_misses"`
+	OutgoingCount     int `json:"outgoing_requests"`
+	JobsQueued        int `json:"jobs_queued"`
+	MailSent          int `json:"mail_sent"`
+	NotificationsSent int `json:"notifications_sent"`
+	Exceptions        int `json:"exceptions"`
+	Logs              int `json:"logs"`
+}
+
+type queryJSON struct {
+	SQL        string  `json:"sql"`
+	Hash       string  `json:"hash"`
+	Connection string  `json:"connection"`
+	DurationMs float64 `json:"duration_ms"`
+	StartMs    float64 `json:"start_ms"`
+}
+
+type outgoingJSON struct {
+	Method     string  `json:"method"`
+	Host       string  `json:"host"`
+	URL        string  `json:"url"`
+	StatusCode int     `json:"status_code"`
+	DurationMs float64 `json:"duration_ms"`
+	Failed     int     `json:"failed"`
+	Error      string  `json:"error"`
+	StartMs    float64 `json:"start_ms"`
+}
+
+func outgoingAsJSON(request outgoingRecord, start time.Time) outgoingJSON {
 	// The PHP SDK says failed for a request that got no response. One that got
 	// an error status has that status, and is not failed.
 	failed := request.status == 0
@@ -187,15 +239,15 @@ func outgoingJSON(request outgoingRecord, start time.Time) map[string]any {
 	if failed {
 		errorText = request.errorType
 	}
-	return map[string]any{
-		"method":      strings.ToUpper(request.method),
-		"host":        request.host,
-		"url":         outgoingURL(request.url),
-		"status_code": request.status,
-		"duration_ms": milliseconds(request.duration),
-		"failed":      boolNumber(failed),
-		"error":       truncateRunes(errorText, 255),
-		"start_ms":    offsetMilliseconds(start, request.started),
+	return outgoingJSON{
+		Method:     strings.ToUpper(request.method),
+		Host:       request.host,
+		URL:        outgoingURL(request.url),
+		StatusCode: request.status,
+		DurationMs: milliseconds(request.duration),
+		Failed:     boolNumber(failed),
+		Error:      truncateRunes(errorText, 255),
+		StartMs:    offsetMilliseconds(start, request.started),
 	}
 }
 
@@ -225,7 +277,7 @@ type jobRecord struct {
 
 func (*jobRecord) stream() stream { return streamJobs }
 
-func (r *jobRecord) toJSON(id identity, _ statements) map[string]any {
+func (r *jobRecord) toJSON(id identity, _ statements) any {
 	ended := iso8601(r.ended)
 	record := map[string]any{
 		"job_id":          r.id,
@@ -272,7 +324,7 @@ type commandRecord struct {
 
 func (*commandRecord) stream() stream { return streamCommands }
 
-func (r *commandRecord) toJSON(id identity, _ statements) map[string]any {
+func (r *commandRecord) toJSON(id identity, _ statements) any {
 	return map[string]any{
 		"command":         truncateRunes(r.name, 255),
 		"exit_code":       max(r.exitCode, 0),
@@ -313,7 +365,7 @@ type taskRecord struct {
 
 func (*taskRecord) stream() stream { return streamTasks }
 
-func (r *taskRecord) toJSON(id identity, _ statements) map[string]any {
+func (r *taskRecord) toJSON(id identity, _ statements) any {
 	return map[string]any{
 		"task":                truncateRunes(r.name, 255),
 		"expression":          truncateRunes(r.expression, 100),
@@ -340,7 +392,7 @@ type logRecord struct {
 
 func (*logRecord) stream() stream { return streamLogs }
 
-func (r *logRecord) toJSON(id identity, _ statements) map[string]any {
+func (r *logRecord) toJSON(id identity, _ statements) any {
 	message := maskText(strings.TrimSpace(r.message))
 	if message == "" {
 		// The server drops a line without a message.
@@ -350,20 +402,33 @@ func (r *logRecord) toJSON(id identity, _ statements) map[string]any {
 	if len(r.context) > 0 {
 		context, _ = maskValue(normaliseValue(r.context)).(map[string]any)
 	}
-	return map[string]any{
-		"timestamp":       iso8601WithMilliseconds(r.occurred),
-		"level":           levelName(r.level),
-		"channel":         truncateRunes(r.channel, 64),
-		"message":         truncateRunes(message, maxMessageLength),
-		"context":         context,
-		"extra":           map[string]any{},
-		"trace_id":        r.traceID,
-		"parent_trace_id": r.parentTraceID,
-		"exception_id":    "",
-		"user_identifier": "",
-		"environment":     id.environment,
-		"release":         id.release,
+	return logJSON{
+		Timestamp:     iso8601WithMilliseconds(r.occurred),
+		Level:         levelName(r.level),
+		Channel:       truncateRunes(r.channel, 64),
+		Message:       truncateRunes(message, maxMessageLength),
+		Context:       context,
+		Extra:         map[string]any{},
+		TraceID:       r.traceID,
+		ParentTraceID: r.parentTraceID,
+		Environment:   id.environment,
+		Release:       id.release,
 	}
+}
+
+type logJSON struct {
+	Timestamp      string         `json:"timestamp"`
+	Level          string         `json:"level"`
+	Channel        string         `json:"channel"`
+	Message        string         `json:"message"`
+	Context        map[string]any `json:"context"`
+	Extra          map[string]any `json:"extra"`
+	TraceID        string         `json:"trace_id"`
+	ParentTraceID  string         `json:"parent_trace_id"`
+	ExceptionID    string         `json:"exception_id"`
+	UserIdentifier string         `json:"user_identifier"`
+	Environment    string         `json:"environment"`
+	Release        string         `json:"release"`
 }
 
 // levelName is a slog level in the PHP SDK's words.

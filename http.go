@@ -37,7 +37,6 @@ func Middleware(next http.Handler) http.Handler {
 		writer := &responseWriter{ResponseWriter: w}
 		defer func() {
 			if value := recover(); value != nil {
-				recording.SetRoute(r.Pattern)
 				recording.Panicked(value)
 				recording.Finish(http.StatusInternalServerError, writer.size)
 				panic(value)
@@ -46,7 +45,7 @@ func Middleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(writer, r)
 
-		recording.SetRoute(r.Pattern)
+		// The route is read from r.Pattern when the record is made.
 		recording.Finish(writer.statusCode(), writer.size)
 	})
 }
@@ -85,14 +84,11 @@ func StartRequest(r *http.Request) (*http.Request, *RequestRecording) {
 		return r, nil
 	}
 
-	w := newWork(kindRequest, parseTraceparent(r.Header.Get("traceparent")))
-	w.origin = origin{
-		method:  r.Method,
-		path:    r.URL.Path,
-		url:     fullURL(r),
-		ip:      remoteIP(r),
-		headers: r.Header,
+	parent := ""
+	if header := r.Header.Get("traceparent"); header != "" {
+		parent = parseTraceparent(header)
 	}
+	w := newWork(kindRequest, parent)
 
 	recording := &RequestRecording{client: c, work: w}
 	if t := c.telemetry; t != nil && t.config.Requests && !isIgnoredPath(r.URL.Path) {
@@ -162,15 +158,20 @@ func (rec *RequestRecording) Finish(status int, responseSize int64) {
 		return
 	}
 
+	r := rec.request
 	w.mu.Lock()
+	route := w.origin.route
+	if route == "" && r.Pattern != "" {
+		route = routePattern(r.Pattern)
+	}
 	record := &requestRecord{
 		traceID:       w.traceID,
 		parentTraceID: w.parentTraceID,
 		started:       w.started,
 		duration:      time.Since(w.started),
-		method:        w.origin.method,
-		route:         w.origin.route,
-		path:          w.origin.path,
+		method:        r.Method,
+		route:         route,
+		path:          r.URL.Path,
 		routeAction:   rec.action,
 		status:        status,
 		sampleRate:    sampleRate,
@@ -189,10 +190,9 @@ func (rec *RequestRecording) Finish(status int, responseSize int64) {
 	// The details of a sampled request; a 5xx kept anyway carries its counts
 	// without them.
 	if w.detail {
-		r := rec.request
 		record.details = &requestDetails{
 			rawQuery:       r.URL.RawQuery,
-			ip:             w.origin.ip,
+			ip:             remoteIP(r),
 			userAgent:      r.UserAgent(),
 			headers:        r.Header.Clone(),
 			requestSize:    r.ContentLength,

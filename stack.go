@@ -131,10 +131,11 @@ func stackFrames(pcs []uintptr) []frame {
 
 const sdkPackage = "github.com/LaraBug/larabug-go"
 
-// isSDKFrame reports whether a frame is the core SDK's own, which never leads
-// a report. Its adapters and its tests are not counted.
+// isSDKFrame reports whether a frame is the SDK's own, the core's or an
+// adapter's, which never leads a report. Their tests are not counted.
 func isSDKFrame(f frame) bool {
-	return strings.HasPrefix(f.Function, sdkPackage+".") && !strings.HasSuffix(f.Path, "_test.go")
+	return (strings.HasPrefix(f.Function, sdkPackage+".") || strings.HasPrefix(f.Function, sdkPackage+"/")) &&
+		!strings.HasSuffix(f.Path, "_test.go")
 }
 
 func newFrame(mods modules, function, path string, line int) frame {
