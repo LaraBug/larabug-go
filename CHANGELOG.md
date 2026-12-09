@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-09)
 
 The first version: errors and panics, telemetry, and the modules built into the binary for CVE scanning, as the Rust SDK 0.2 has them.
 

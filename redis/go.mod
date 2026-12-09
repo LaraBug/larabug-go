@@ -3,7 +3,7 @@ module github.com/LaraBug/larabug-go/redis
 go 1.25
 
 require (
-	github.com/LaraBug/larabug-go v0.0.0-00010101000000-000000000000
+	github.com/LaraBug/larabug-go v0.1.0
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/redis/go-redis/v9 v9.22.0
 )
